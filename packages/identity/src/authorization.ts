@@ -43,10 +43,11 @@ export async function authorizeResource(pool: Pool, input: {
            WHERE m.status='active' AND t.status='active'
              AND (($4='firm' AND t.kind='firm') OR ($4='worker' AND t.kind='firm') OR ($4='customer' AND t.kind='customer'))
          ), granted AS (
-           SELECT 1 FROM membership m JOIN aos_authz.membership_role mr ON mr.membership_id=m.id
-           JOIN aos_authz.role_permission rp ON rp.role=mr.role
-           WHERE m.tenant_id=(SELECT tenant_id FROM target) AND rp.permission=$5
-             AND (mr.expires_at IS NULL OR mr.expires_at>clock_timestamp())
+           SELECT 1 FROM membership m WHERE m.tenant_id=(SELECT tenant_id FROM target)
+             AND (EXISTS (SELECT 1 FROM aos_authz.membership_role mr JOIN aos_authz.role_permission rp ON rp.role=mr.role
+                          WHERE mr.membership_id=m.id AND rp.permission=$5 AND (mr.expires_at IS NULL OR mr.expires_at>clock_timestamp()))
+               OR EXISTS (SELECT 1 FROM aos_authz.membership_permission mp WHERE mp.membership_id=m.id AND mp.permission=$5
+                          AND (mp.expires_at IS NULL OR mp.expires_at>clock_timestamp())))
          ), privileged AS (
            SELECT 1 FROM auth a JOIN aos_authz.privileged_authority pa ON pa.principal_id=a.principal_id AND pa.realm=a.realm
            WHERE pa.permission=$5 AND pa.status='active' AND (pa.expires_at IS NULL OR pa.expires_at>clock_timestamp())

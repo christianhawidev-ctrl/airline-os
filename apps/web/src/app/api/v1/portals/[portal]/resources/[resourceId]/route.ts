@@ -31,7 +31,7 @@ export async function GET(request: Request, context: { params: Promise<{ portal:
   const portal = rawPortal as Portal;
   let config;
   try { config = loadConfig(); } catch { return unavailable(); }
-  if (!config.IDENTITY_AUTH_ENABLED || !config.DATABASE_REQUIRED || !config.DATABASE_URL) return unavailable();
+  if (!config.IDENTITY_AUTH_ENABLED || !config.DATABASE_REQUIRED || !config.DATABASE_URL || config.NODE_ENV === 'production') return unavailable();
   try {
     const pool = getPool(config.DATABASE_URL);
     const migrated = await pool.query('SELECT 1 FROM aos_meta.schema_migration WHERE version=$1', ['0003_authorization']);

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Client, Pool } from 'pg';
-import { challengeTokenDigest, newChallengeToken } from '../../packages/identity/src/index';
+import { challengeTokenDigest, contactLookupDigest, newChallengeToken } from '../../packages/identity/src/index';
 import { authorizeResource } from '../../packages/identity/src/authorization';
+import { acceptOrganizationInvitation, assignOrganizationPermission, assignOrganizationRole, cancelOrganizationInvitation, changeOrganizationMembership, inviteOrganizationMember, revokeOrganizationPermission, revokeOrganizationRole } from '../../packages/identity/src/governance';
 const url = process.env.DATABASE_URL;
 const client = url ? new Client({ connectionString: url, application_name: 'aviation-os-authz-test' }) : undefined;
 if (client) await client.connect();
@@ -80,6 +81,73 @@ describe('PostgreSQL tenant authorization', () => {
         await pool.query('delete from aos_identity.principal where id=any($1::uuid[])', [ids]);
       }
       if (tenants.length) await pool.query('delete from aos_authz.tenant where id=any($1::uuid[])', [tenants]);
+      await pool.end();
+    }
+  });
+
+  it.skipIf(!client)('provisions verified one-use memberships and denies cross-tenant or unauthorized lifecycle changes', async () => {
+    process.env.CONTACT_LOOKUP_KEY ??= Buffer.alloc(32, 9).toString('base64');
+    const pool = new Pool({ connectionString: url, max: 8 });
+    const ids: string[] = []; const tenants: string[] = [];
+    try {
+      const createIdentity = async () => {
+        const p = await pool.query<{ id: string; security_epoch: string }>("insert into aos_identity.principal(realm,status) values ('member','active') returning id,security_epoch");
+        ids.push(p.rows[0]!.id); const token = newChallengeToken();
+        await pool.query(`insert into aos_identity.session(principal_id,token_digest,audience,principal_epoch,assurance,authenticated_at,idle_expires_at,absolute_expires_at)
+          values ($1,$2,'member',$3,'password',clock_timestamp(),clock_timestamp()+interval '20 minutes',clock_timestamp()+interval '4 hours')`, [p.rows[0]!.id, challengeTokenDigest(token), p.rows[0]!.security_epoch]);
+        return { id: p.rows[0]!.id, token };
+      };
+      const manager = await createIdentity(); const subject = await createIdentity();
+      const t = await pool.query<{ id: string }>("insert into aos_authz.tenant(kind) values ('firm') returning id"); const tenantId = t.rows[0]!.id; tenants.push(tenantId);
+      const other = await pool.query<{ id: string }>("insert into aos_authz.tenant(kind) values ('firm') returning id"); tenants.push(other.rows[0]!.id);
+      const managerMembership = await pool.query<{ id: string }>("insert into aos_authz.membership(tenant_id,principal_id,realm) values ($1,$2,'member') returning id", [tenantId, manager.id]);
+      await pool.query("insert into aos_authz.membership_role(membership_id,role,granted_by) values ($1,'membership_admin',$2)", [managerMembership.rows[0]!.id, manager.id]);
+      await pool.query(`insert into aos_authz.role_permission(role,permission,sensitive) values
+        ('membership_admin','org.membership.invite',false),('membership_admin','org.membership.manage',false),
+        ('membership_admin','org.membership.role.assign',false),('membership_admin','org.membership.permission.assign',false),
+        ('worker_reader','worker.resource.read',false),('elevated_admin','admin.resource.read',true) ON CONFLICT DO NOTHING`);
+      const email = `invite-${randomUUID()}@example.test`;
+      await pool.query(`insert into aos_identity.contact(principal_id,realm,kind,encrypted_value,encryption_key_version,lookup_digest,verified_at,status)
+        values ($1,'member','email',$2,'test-v1',$3,clock_timestamp(),'verified')`, [subject.id, Buffer.from('synthetic'), contactLookupDigest(email)]);
+      const invitation = await inviteOrganizationMember(pool, { actorToken: manager.token, tenantId, realm: 'member', email, role: 'worker_reader', department: 'Line Maintenance' });
+      expect(invitation).toMatchObject({ accepted: true, token: expect.any(String) });
+      const inviteRow = await pool.query<{ id: string }>('select id from aos_authz.membership_invitation where token_digest=$1', [challengeTokenDigest(invitation.token!)]);
+      expect(await cancelOrganizationInvitation(pool, { actorToken: manager.token, tenantId: other.rows[0]!.id, invitationId: inviteRow.rows[0]!.id })).toBe(false);
+      const cancellation = await inviteOrganizationMember(pool, { actorToken: manager.token, tenantId, realm: 'member', email: `cancel-${randomUUID()}@example.test`, role: 'worker_reader' });
+      const cancellationRow = await pool.query<{ id: string }>('select id from aos_authz.membership_invitation where token_digest=$1', [challengeTokenDigest(cancellation.token!)]);
+      expect(await cancelOrganizationInvitation(pool, { actorToken: manager.token, tenantId, invitationId: cancellationRow.rows[0]!.id })).toBe(true);
+      expect(await acceptOrganizationInvitation(pool, { token: invitation.token!, email })).toBe(true);
+      expect(await acceptOrganizationInvitation(pool, { token: invitation.token!, email })).toBe(false);
+      const target = await pool.query<{ id: string }>('select id from aos_authz.membership where tenant_id=$1 and principal_id=$2', [tenantId, subject.id]);
+      expect(await assignOrganizationRole(pool, { actorToken: manager.token, tenantId, membershipId: target.rows[0]!.id, role: 'elevated_admin' })).toBe(false);
+      expect(await assignOrganizationRole(pool, { actorToken: manager.token, tenantId, membershipId: managerMembership.rows[0]!.id, role: 'worker_reader' })).toBe(false);
+      const resource = await pool.query<{ id: string }>("insert into aos_authz.resource(tenant_id,kind) values ($1,'work_order') returning id", [tenantId]);
+      expect((await authorizeResource(pool, { token: subject.token, portal: 'worker', resourceId: resource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(true);
+      expect(await revokeOrganizationRole(pool, { actorToken: manager.token, tenantId, membershipId: target.rows[0]!.id, role: 'worker_reader' })).toBe(true);
+      expect((await authorizeResource(pool, { token: subject.token, portal: 'worker', resourceId: resource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(false);
+      expect(await assignOrganizationPermission(pool, { actorToken: manager.token, tenantId, membershipId: target.rows[0]!.id, permission: 'worker.resource.read' })).toBe(true);
+      expect((await authorizeResource(pool, { token: subject.token, portal: 'worker', resourceId: resource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(true);
+      expect(await revokeOrganizationPermission(pool, { actorToken: manager.token, tenantId, membershipId: target.rows[0]!.id, permission: 'worker.resource.read' })).toBe(true);
+      expect((await authorizeResource(pool, { token: subject.token, portal: 'worker', resourceId: resource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(false);
+      expect(await changeOrganizationMembership(pool, { actorToken: manager.token, tenantId, membershipId: target.rows[0]!.id, status: 'suspended' })).toBe(true);
+      expect((await authorizeResource(pool, { token: subject.token, portal: 'worker', resourceId: resource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(false);
+      const auditRows = await pool.query<{ count: string }>('select count(*)::text as count from aos_authz.membership_change_event where tenant_id=$1', [tenantId]);
+      expect(Number(auditRows.rows[0]!.count)).toBeGreaterThanOrEqual(8);
+    } finally {
+      if (tenants.length) {
+        await pool.query('delete from aos_authz.membership_change_event where tenant_id=any($1::uuid[])', [tenants]);
+        await pool.query('delete from aos_authz.membership_permission where membership_id in (select id from aos_authz.membership where tenant_id=any($1::uuid[]))', [tenants]);
+        await pool.query('delete from aos_authz.membership_role where membership_id in (select id from aos_authz.membership where tenant_id=any($1::uuid[]))', [tenants]);
+        await pool.query('delete from aos_authz.membership_invitation where tenant_id=any($1::uuid[])', [tenants]);
+        await pool.query('delete from aos_authz.resource where tenant_id=any($1::uuid[])', [tenants]);
+        await pool.query('delete from aos_authz.membership where tenant_id=any($1::uuid[])', [tenants]);
+        await pool.query('delete from aos_authz.tenant where id=any($1::uuid[])', [tenants]);
+      }
+      if (ids.length) {
+        await pool.query('delete from aos_identity.contact where principal_id=any($1::uuid[])', [ids]);
+        await pool.query('delete from aos_identity.session where principal_id=any($1::uuid[])', [ids]);
+        await pool.query('delete from aos_identity.principal where id=any($1::uuid[])', [ids]);
+      }
       await pool.end();
     }
   });
