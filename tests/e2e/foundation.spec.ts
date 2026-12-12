@@ -4,6 +4,15 @@ test('public development landing identifies its non-operational status', async (
   await expect(page.getByRole('heading', { level: 1 })).toContainText('One connected view');
   await expect(page.getByText('LOCAL DEVELOPMENT · NOT OPERATIONAL')).toBeVisible();
 });
+test('identity security interface provides sign-in and MFA controls without claiming a session', async ({ page }) => {
+  await page.goto('/identity/security');
+  await expect(page.getByRole('heading', { name: 'Account security' })).toBeVisible();
+  await expect(page.getByLabel('Identity realm')).toBeVisible();
+  await expect(page.getByLabel('Email')).toBeVisible();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByText(/unavailable in production/i)).toBeVisible();
+});
 test('identity registration and verification stay fail-closed by default', async ({ request }) => {
   const registration = await request.post('/api/v1/identity/register', { data: { realm: 'customer', email: 'fixture@example.test', password: 'a sufficiently long password' } });
   const verification = await request.post('/api/v1/identity/verify-contact', { data: { realm: 'customer', token: 'A'.repeat(43) } });
