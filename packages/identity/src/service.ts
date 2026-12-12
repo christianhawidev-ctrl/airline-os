@@ -39,7 +39,7 @@ export async function registerPublicIdentity(pool: Pool, input: RegistrationInpu
        ON CONFLICT (scope_key) DO UPDATE SET
          window_started_at = CASE WHEN aos_identity.rate_limit.window_started_at <= clock_timestamp() - interval '1 hour' THEN clock_timestamp() ELSE aos_identity.rate_limit.window_started_at END,
          attempt_count = CASE WHEN aos_identity.rate_limit.window_started_at <= clock_timestamp() - interval '1 hour' THEN 1 ELSE aos_identity.rate_limit.attempt_count + 1 END
-       RETURNING attempt_count`, [`register:${input.realm}:${digest}`]);
+       RETURNING attempt_count AS count`, [`register:${input.realm}:${digest}`]);
     if (Number(rate.rows[0]?.count ?? MAX_ATTEMPTS + 1) > MAX_ATTEMPTS) {
       await client.query('COMMIT');
       return GENERIC_RESULT;
