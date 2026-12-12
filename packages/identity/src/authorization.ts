@@ -31,7 +31,7 @@ export async function authorizeResource(pool: Pool, input: {
            SELECT r.id,r.tenant_id,r.owner_principal_id,t.kind AS tenant_kind,t.status AS tenant_status
            FROM aos_authz.resource r JOIN aos_authz.tenant t ON t.id=r.tenant_id WHERE r.id=$1
          ), auth AS (
-           SELECT p.id AS principal_id,p.realm,s.id AS session_id
+           SELECT p.id AS principal_id,p.realm,s.id AS session_id,s.assurance
            FROM aos_identity.session s JOIN aos_identity.principal p ON p.id=s.principal_id AND p.realm=s.audience
            WHERE s.token_digest=$2 AND s.audience=$3
              AND s.principal_epoch=p.security_epoch AND p.status='active' AND s.revoked_at IS NULL
@@ -50,6 +50,7 @@ export async function authorizeResource(pool: Pool, input: {
          ), privileged AS (
            SELECT 1 FROM auth a JOIN aos_authz.privileged_authority pa ON pa.principal_id=a.principal_id AND pa.realm=a.realm
            WHERE pa.permission=$5 AND pa.status='active' AND (pa.expires_at IS NULL OR pa.expires_at>clock_timestamp())
+             AND ((a.realm='admin' AND a.assurance IN ('mfa','phishing-resistant')) OR (a.realm='system' AND a.assurance='phishing-resistant'))
          ), verdict AS (
            SELECT t.tenant_id,
              CASE

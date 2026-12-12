@@ -13,11 +13,11 @@ describe('PostgreSQL tenant authorization', () => {
     const fixtures: { principal: string; realm: string; token: string }[] = [];
     const tenants: string[] = [];
     try {
-      const identity = async (realm: string) => {
+      const identity = async (realm: string, assurance = 'password') => {
         const principal = await pool.query<{ id: string; security_epoch: string }>("insert into aos_identity.principal(realm,status) values ($1,'active') returning id,security_epoch", [realm]);
         const token = newChallengeToken();
         await pool.query(`insert into aos_identity.session(principal_id,token_digest,audience,principal_epoch,assurance,authenticated_at,idle_expires_at,absolute_expires_at)
-          values ($1,$2,$3,$4,'password',clock_timestamp(),clock_timestamp()+interval '20 minutes',clock_timestamp()+interval '4 hours')`, [principal.rows[0]!.id, challengeTokenDigest(token), realm, principal.rows[0]!.security_epoch]);
+          values ($1,$2,$3,$4,$5,clock_timestamp(),clock_timestamp()+interval '20 minutes',clock_timestamp()+interval '4 hours')`, [principal.rows[0]!.id, challengeTokenDigest(token), realm, principal.rows[0]!.security_epoch, assurance]);
         fixtures.push({ principal: principal.rows[0]!.id, realm, token });
         return { id: principal.rows[0]!.id, token };
       };
@@ -32,7 +32,8 @@ describe('PostgreSQL tenant authorization', () => {
       };
       const firmA = await tenant('firm'); const firmB = await tenant('firm'); const customerTenant = await tenant('customer');
       const firmUser = await identity('member'); const firmBUser = await identity('member'); const worker = await identity('member'); const customer = await identity('customer'); const otherCustomer = await identity('customer');
-      const admin = await identity('admin'); const system = await identity('system');
+      const admin = await identity('admin'); const adminMfa = await identity('admin', 'mfa');
+      const system = await identity('system', 'phishing-resistant'); const systemMfa = await identity('system', 'mfa');
       const firmMembership = await member(firmUser.id, 'member', firmA, 'firm_reader');
       await member(firmBUser.id, 'member', firmB, 'firm_reader');
       const workerMembership = await member(worker.id, 'member', firmA, 'worker_reader');
@@ -55,10 +56,12 @@ describe('PostgreSQL tenant authorization', () => {
       expect((await authorizeResource(pool, { token: admin.token, portal: 'admin', resourceId: systemResource.rows[0]!.id, permission: 'admin.resource.delete' })).allowed).toBe(false);
       await pool.query('update aos_authz.membership set status=\'revoked\' where id=$1', [workerMembership]);
       expect((await authorizeResource(pool, { token: worker.token, portal: 'worker', resourceId: firmResource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(false);
-      await pool.query("insert into aos_authz.privileged_authority(principal_id,realm,permission,granted_by) values ($1,'admin','admin.resource.read',$2)", [admin.id, randomUUID()]);
-      await pool.query("insert into aos_authz.privileged_authority(principal_id,realm,permission,granted_by) values ($1,'system','system.resource.read',$2)", [system.id, randomUUID()]);
-      expect((await authorizeResource(pool, { token: admin.token, portal: 'admin', resourceId: systemResource.rows[0]!.id, permission: 'admin.resource.read' })).allowed).toBe(true);
+      await pool.query("insert into aos_authz.privileged_authority(principal_id,realm,permission,granted_by) values ($1,'admin','admin.resource.read',$2),($3,'admin','admin.resource.read',$2)", [admin.id, randomUUID(), adminMfa.id]);
+      await pool.query("insert into aos_authz.privileged_authority(principal_id,realm,permission,granted_by) values ($1,'system','system.resource.read',$2),($3,'system','system.resource.read',$2)", [system.id, randomUUID(), systemMfa.id]);
+      expect((await authorizeResource(pool, { token: admin.token, portal: 'admin', resourceId: systemResource.rows[0]!.id, permission: 'admin.resource.read' })).allowed).toBe(false);
+      expect((await authorizeResource(pool, { token: adminMfa.token, portal: 'admin', resourceId: systemResource.rows[0]!.id, permission: 'admin.resource.read' })).allowed).toBe(true);
       expect((await authorizeResource(pool, { token: admin.token, portal: 'system', resourceId: systemResource.rows[0]!.id, permission: 'system.resource.read' })).allowed).toBe(false);
+      expect((await authorizeResource(pool, { token: systemMfa.token, portal: 'system', resourceId: systemResource.rows[0]!.id, permission: 'system.resource.read' })).allowed).toBe(false);
       expect((await authorizeResource(pool, { token: system.token, portal: 'system', resourceId: systemResource.rows[0]!.id, permission: 'system.resource.read' })).allowed).toBe(true);
       await pool.query("update aos_identity.session set revoked_at=clock_timestamp() where token_digest=$1", [challengeTokenDigest(firmUser.token)]);
       expect((await authorizeResource(pool, { token: firmUser.token, portal: 'firm', resourceId: firmResource.rows[0]!.id, permission: 'firm.resource.read' })).reason).toBe('no_valid_session');
