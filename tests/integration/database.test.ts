@@ -67,6 +67,10 @@ describe('local PostgreSQL integration', () => {
       expect((await resolveSession(pool, { token: session!.token, realm: 'customer' }))?.principalId).toBe(session!.principalId);
       expect(await resolveSession(pool, { token: session!.token, realm: 'member' })).toBeNull();
       expect(await authenticateWithPassword(pool, { realm: 'customer', email, password: 'incorrect but sufficiently long password' })).toBeNull();
+      await pool.query("update aos_identity.session set idle_expires_at=clock_timestamp()-interval '1 second' where token_digest=$1", [challengeTokenDigest(session!.token)]);
+      expect(await resolveSession(pool, { token: session!.token, realm: 'customer' })).toBeNull();
+      await pool.query("update aos_identity.session set idle_expires_at=LEAST(clock_timestamp()+interval '20 minutes',absolute_expires_at) where token_digest=$1", [challengeTokenDigest(session!.token)]);
+      expect((await resolveSession(pool, { token: session!.token, realm: 'customer' }))?.principalId).toBe(session!.principalId);
       await pool.query('update aos_identity.principal set security_epoch=security_epoch+1 where id=$1', [session!.principalId]);
       expect(await resolveSession(pool, { token: session!.token, realm: 'customer' })).toBeNull();
       expect(await revokeSession(pool, { token: session!.token, realm: 'customer' })).toBe(true);
