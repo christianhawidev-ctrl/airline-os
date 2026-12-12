@@ -39,6 +39,12 @@ CREATE TABLE aos_identity.contact (
   UNIQUE(kind, realm, lookup_digest),
   UNIQUE(id, realm)
 );
+CREATE TABLE aos_identity.rate_limit (
+  scope_key text PRIMARY KEY,
+  window_started_at timestamptz NOT NULL,
+  attempt_count integer NOT NULL CHECK (attempt_count > 0),
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
 CREATE TABLE aos_identity.challenge (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   principal_id uuid,

@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Client } from 'pg';
+import { Client, Pool } from 'pg';
+import { challengeTokenDigest, newChallengeToken } from '../../packages/identity/src/index';
+import { consumeChallenge } from '../../packages/identity/src/service';
 const url = process.env.DATABASE_URL;
 const client = url ? new Client({ connectionString: url, application_name: 'aviation-os-test' }) : undefined;
 if (client) await client.connect();
@@ -32,6 +34,25 @@ describe('local PostgreSQL integration', () => {
       }
       await expect(client!.query('insert into aos_identity.contact(principal_id, realm, kind, encrypted_value, encryption_key_version, lookup_digest) values ($1,$2,$3,$4,$5,$6)', [member.rows[0]!.id, 'customer', 'email', Buffer.from('synthetic'), 'test-v1', 'b'.repeat(64)])).rejects.toMatchObject({ code: '23503' });
     } finally { await client!.query('ROLLBACK'); }
+  });
+  it.skipIf(!client)('consumes a matching verification challenge only once under concurrent requests', async () => {
+    process.env.CONTACT_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64');
+    process.env.CONTACT_LOOKUP_KEY ??= Buffer.alloc(32, 9).toString('base64');
+    const pool = new Pool({ connectionString: url, max: 4 });
+    try {
+      const principal = await pool.query<{ id: string }>("insert into aos_identity.principal(realm) values ('customer') returning id");
+      const lookupDigest = Buffer.from(newChallengeToken()).toString('hex').slice(0, 64);
+      const contact = await pool.query<{ id: string }>("insert into aos_identity.contact(principal_id,realm,kind,encrypted_value,encryption_key_version,lookup_digest) values ($1,'customer','email',$2,'test-v1',$3) returning id", [principal.rows[0]!.id, Buffer.from('synthetic'), lookupDigest]);
+      const token = newChallengeToken();
+      await pool.query("insert into aos_identity.challenge(principal_id,contact_id,purpose,audience,token_digest,expires_at) values ($1,$2,'verify-contact','customer',$3,clock_timestamp()+interval '10 minutes')", [principal.rows[0]!.id, contact.rows[0]!.id, challengeTokenDigest(token)]);
+      const results = await Promise.all([
+        consumeChallenge(pool, { token, realm: 'customer', purpose: 'verify-contact' }),
+        consumeChallenge(pool, { token, realm: 'customer', purpose: 'verify-contact' }),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const wrongRealm = await consumeChallenge(pool, { token, realm: 'member', purpose: 'verify-contact' });
+      expect(wrongRealm).toBe(false);
+    } finally { await pool.end(); }
   });
   it.skipIf(!client)('refuses an applied migration whose recorded checksum has drifted', async () => {
     const original = await client!.query<{ checksum: string }>("select checksum from aos_meta.schema_migration where version = '0001_foundation'");
