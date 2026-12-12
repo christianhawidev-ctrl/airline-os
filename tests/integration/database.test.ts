@@ -40,6 +40,8 @@ describe('local PostgreSQL integration', () => {
     process.env.CONTACT_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64');
     process.env.CONTACT_LOOKUP_KEY ??= Buffer.alloc(32, 9).toString('base64');
     const pool = new Pool({ connectionString: url, max: 4 });
+    expect(await authenticateWithPassword(pool, { realm: 'admin', email: 'admin@example.test', password: 'a sufficiently long password phrase' })).toBeNull();
+    expect(await authenticateWithPassword(pool, { realm: 'system', email: 'system@example.test', password: 'a sufficiently long password phrase' })).toBeNull();
     let deliveredToken = '';
     const delivery: ChallengeDelivery = { deliver: vi.fn(async (message) => { deliveredToken = message.token; }) };
     const email = `p03-${randomUUID()}@example.test`;

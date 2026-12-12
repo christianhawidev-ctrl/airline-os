@@ -43,6 +43,6 @@ export async function GET(request: Request, context: { params: Promise<{ portal:
       const status = decision.reason === 'no_valid_session' ? 401 : decision.reason === 'resource_not_found' ? 404 : 403;
       return NextResponse.json({ error: status === 401 ? 'Authentication required.' : status === 404 ? 'Not found.' : 'Forbidden.' }, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
     }
-    return NextResponse.json({ resourceId, tenantId: decision.tenantId, portal, authorized: true }, { headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+    return NextResponse.json({ resourceId, portal, authorized: true }, { headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
   } catch { return unavailable(); }
 }

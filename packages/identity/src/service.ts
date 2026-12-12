@@ -96,6 +96,9 @@ const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 
 /** Password login returns null for unknown, unverified, suspended, locked and invalid accounts. */
 export async function authenticateWithPassword(pool: Pool, input: LoginInput): Promise<AuthenticatedSession | null> {
+  // This password-only path cannot issue ADMIN, SYSTEM, or non-human sessions. Those realms
+  // require independently provisioned credentials and stronger verified assurance ceremonies.
+  if (!['applicant', 'member', 'customer'].includes(input.realm)) return null;
   const email = normalizeEmail(input.email);
   const digest = contactLookupDigest(email);
   const client = await pool.connect();
