@@ -1,4 +1,8 @@
+import { config as loadDotEnv } from 'dotenv';
 import { z } from 'zod';
+
+// CLI tools and web runtime share the same non-secret local template. Existing process env wins.
+loadDotEnv({ path: ['.env.local', '.env'], quiet: true });
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),

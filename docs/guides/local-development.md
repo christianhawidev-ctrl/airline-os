@@ -12,14 +12,14 @@ Status: foundation is in progress; this guide is not a production deployment gui
 ## Install and run the current shell
 
 ```powershell
-npm ci --legacy-peer-deps
+npm ci
 Copy-Item .env.example .env.local
 npm run setup:check
 npm run config:check
 npm run dev
 ```
 
-The legacy peer flag is a temporary install workaround under investigation, not an architectural dependency. The app binds to `0.0.0.0` on port 3000 by default. Open `http://localhost:3000`. This is a development shell, not a finished portal; it prominently identifies itself as local/non-operational.
+The repository `.npmrc` enables npm's legacy peer resolution to work around an npm 10.9.8 peer-set resolver failure; `npm ci` is reproducible with the committed lockfile and repo config. Revisit this compatibility setting when dependency peer constraints are normalized. The app binds to `0.0.0.0` on port 3000 by default. Open `http://localhost:3000`. This is a development shell, not a finished portal; it prominently identifies itself as local/non-operational.
 
 ## PostgreSQL and migrations
 
@@ -36,7 +36,16 @@ npm run db:migrate
 npm run health:check
 ```
 
-Migration execution is checksum guarded and transactional. Do not edit an applied migration; add a new version. A complete tested down/reapply procedure and database role/grant model are outstanding P01 work. Do not use the current foundation migration as evidence that tenant RLS or the final domain schema exists.
+Migration execution is checksum guarded and transactional. Do not edit an applied migration; add a new version. The intentionally destructive local-only reversal is opt-in, only accepts loopback DB URLs, and only reverses the latest migration:
+
+```powershell
+$env:ALLOW_MIGRATION_ROLLBACK = 'true'
+npm run db:rollback:local -- 0001_foundation
+Remove-Item Env:ALLOW_MIGRATION_ROLLBACK
+npm run db:migrate
+```
+
+Never run rollback against shared or production data. CI tests up/idempotence/down/reapply against an ephemeral PostgreSQL service; the database role/grant model and full tenant schema remain outstanding. Do not use this foundation migration as evidence that tenant RLS or the final domain model exists.
 
 ## Quality checks
 
