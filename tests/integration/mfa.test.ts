@@ -77,6 +77,7 @@ describe('PostgreSQL MFA lifecycle', () => {
       await pool.query('DELETE FROM aos_identity.session WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.identity_event WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.factor WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.challenge WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.mfa_enrollment WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.contact WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.credential WHERE principal_id=$1', [id]);
