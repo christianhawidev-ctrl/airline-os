@@ -1,0 +1,61 @@
+{
+  "name": "aviation-os",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0 <25"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "setup": "tsx scripts/setup.ts",
+    "config:check": "tsx scripts/check-config.ts",
+    "db:migrate": "tsx scripts/local.ts migrate",
+    "setup:check": "tsx scripts/setup.ts",
+    "dev": "tsx scripts/local.ts dev",
+    "start": "tsx scripts/local.ts start",
+    "build": "next build apps/web --webpack",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "tsx scripts/local.ts integration",
+    "test:e2e": "tsx scripts/local.ts e2e",
+    "health:check": "tsx scripts/health.ts",
+    "test": "npm run test:unit && npm run test:integration",
+    "check": "npm run config:check && npm run typecheck && npm run lint && npm test && npm run build && npm run test:e2e"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "next": "16.5.1",
+    "pg": "^8.16.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@playwright/test": "1.66.0",
+    "@types/node": "^22.18.0",
+    "@types/pg": "^8.15.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.39.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "^7.3.0",
+    "vitest": "4.1.12"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/darwin-arm64": "17.12.0-beta.19",
+    "@embedded-postgres/darwin-x64": "17.12.0-beta.19",
+    "@embedded-postgres/linux-arm64": "17.12.0-beta.19",
+    "@embedded-postgres/linux-x64": "17.12.0-beta.19",
+    "@embedded-postgres/windows-x64": "17.12.0-beta.19"
+  }
+}

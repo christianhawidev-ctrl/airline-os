@@ -1,0 +1,19 @@
+# Credentials and development state
+.env*
+!.env.example
+.local/
+*.key
+*.pem
+*.pfx
+*.dump
+*.backup
+*.log
+# Tool outputs
+node_modules/
+.next/
+.cache/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.DS_Store
