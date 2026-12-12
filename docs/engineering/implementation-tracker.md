@@ -12,8 +12,9 @@ The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been 
 |---|---|---|
 | P00 | Design baseline; owner execution directive received | Q00 structural checks recorded in Phase 0 handoff. |
 | P01 | Q01 passed | GitHub Actions run `48976158462` at commit `41befa71e99b35cb204c97790a52b4076a5d8c3d` passed clean install, invalid-config checks, typecheck/lint/unit, PostgreSQL 17 migration up/idempotence/down/reapply, DB integration including checksum drift, build and E2E using required database readiness. Local PG binary remains incompatible with sandbox; CI provided real disposable PostgreSQL. |
-| P02 | In development | Public five-theme selector; fail-closed protected route proxy for ADMIN/SYSTEM/Firm/Worker/Customer; security headers; accessible loading, generic error and neutral 404 states. Eight Playwright checks currently pass locally, including axe checks, forged claims, nested paths, POST denial, keyboard, five-theme access invariance, 320/768/1440, and 200%-equivalent zoom. Q02 still needs latest CI and review of empty-state scope; no authenticated success screens exist until P03. |
-| P03–P26 | Planned | Follow `docs/phase-0/20-roadmap.md` dependency order; each gate remains mandatory. |
+| P02 | Q02 passed | Eight Playwright checks passed locally and in CI run [48976895204](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48976895204) at `d997dd9`: public foundation, no axe WCAG 2.2 A/AA findings for landing/404, keyboard/skip link, high contrast/reduced motion, 200%-equivalent viewport, responsive widths, five presentation themes with identical denial, forged identity/tenant claims rejected on protected paths/POST. No empty business-data state is applicable yet because no data listing is implemented; verify when first data page is added. |
+| P03 | In development | Added initial identity persistence migration for isolated realms, credentials, encrypted contact fields, challenge digests, audience-bound sessions, factors, recovery codes and identity events. No registration/login/verification/recovery API is yet implemented. Q03 remains unpassed. |
+| P04–P26 | Planned | Follow `docs/phase-0/20-roadmap.md` dependency order; each gate remains mandatory. |
 
 ## P01 delivered foundation
 
@@ -39,14 +40,18 @@ The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been 
 
 P01's Q01 baseline is passed by the recorded CI run. Follow-up regression work is not a claim that those new tests have passed until its CI run completes. Requirement-level statuses remain governed by evidence and the Phase 0 traceability rules.
 
-## Current P02 work and exact remaining tasks
+## P02 evidence and scope boundary
 
-1. Finish the five-theme control with accessible keyboard interaction and persistence, without changing policy or authorization.
-2. Ensure all protected routes and arbitrary nested paths deny anonymous and forged client role/tenant claims before exposing any HTML/data; test cache and failure behavior.
-3. Run Playwright at 320/768/1440px, theme states and keyboard; assess semantic accessibility and no horizontal overflow. Six environments are public plus five selectable presentations; do not conflate them with production deployment environments.
-4. Add preview/test/stage/production environment matrix checks (configuration only); access behavior must remain invariant. No production connections or credentials.
-5. Wait for CI with the new P01 checksum/readiness tests, correct failures, and preserve exact evidence. P02 does not implement authentication; auth is P03. No `.bat` launcher should suggest login works before then.
-6. Complete P02 Q02 evidence before starting P03.
+Q02 passed for the implemented P02 surface. The root public foundation has no business data views, so a business “empty result” state is not applicable until domain read screens exist. Authenticated protected route success and login are not P02 capabilities; P03 must provide them before route guards change from deny-all. Keep this distinction explicit in every demo.
+
+## Current P03 work and exact remaining tasks
+
+1. Review the actual PostgreSQL `0002_identity` schema against Phase 0 A-auth definitions; add controlled CLI/integration checks for new schema tables, key constraints, deny-by-default and safe down/reapply. P01 CI currently reverses only 0001; after adding 0002 the workflow was adjusted to reverse the latest migration and needs a fresh run.
+2. Implement realm-separated registration and contact-verification challenge service with rate limiting, atomic one-use purpose/audience/expiry checks, generic responses, encrypted contacts and a clearly labelled local delivery simulator; never issue privileged/admin/system identities through public signup.
+3. Implement Argon2id password verification, MFA enrollment/challenge (WebAuthn preferred; TOTP only with encrypted seed/replay controls), hashed one-use recovery codes, session rotation/revocation, anti-CSRF and audience-specific cookies.
+4. Add real PostgreSQL integration tests for concurrent/replayed/expired challenge consumption, same-email realm separation, password/session revocation, and cross-audience session rejection; add browser login/recovery flows only after service contracts pass.
+5. Keep every protected portal denying access until the verified identity/session service is wired server-side. Then complete Q03 realm/replay/expiry/recovery/session matrix before P04.
+6. Do not claim P02/03 as fully verified by schema build or screens; retain live auth and separate ADMIN/SYSTEM identity as independent subsequent work.
 
 ## Known limitations / blockers
 

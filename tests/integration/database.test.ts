@@ -16,6 +16,10 @@ describe('local PostgreSQL integration', () => {
     expect(result.rows[0]!.checksum).toMatch(/^[a-f0-9]{64}$/);
     const table = await client!.query("select to_regclass('aos_evidence.audit_event') as name");
     expect(table.rows[0]!.name).toBe('aos_evidence.audit_event');
+    const identity = await client!.query<{ version: string }>("select version from aos_meta.schema_migration where version = '0002_identity'");
+    expect(identity.rowCount).toBe(1);
+    const principal = await client!.query("select to_regclass('aos_identity.principal') as name");
+    expect(principal.rows[0]!.name).toBe('aos_identity.principal');
   });
   it.skipIf(!client)('refuses an applied migration whose recorded checksum has drifted', async () => {
     const original = await client!.query<{ checksum: string }>("select checksum from aos_meta.schema_migration where version = '0001_foundation'");
