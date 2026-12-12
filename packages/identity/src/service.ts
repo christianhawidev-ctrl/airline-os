@@ -158,7 +158,8 @@ export async function resolveSession(pool: Pool, input: { token: string; realm: 
      WHERE s.principal_id=p.id AND s.audience=p.realm AND s.principal_epoch=p.security_epoch
        AND p.status='active' AND s.token_digest=$1 AND s.audience=$2 AND s.revoked_at IS NULL
        AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp()
-     RETURNING s.principal_id,s.audience AS realm,s.assurance,s.authenticated_at,s.idle_expires_at,s.absolute_expires_at`,
+     RETURNING s.principal_id AS "principalId",s.audience AS realm,s.assurance,
+       s.authenticated_at AS "authenticatedAt",s.idle_expires_at AS "idleExpiresAt",s.absolute_expires_at AS "absoluteExpiresAt"`,
     [digest, input.realm]);
   return result.rows[0] ?? null;
 }
