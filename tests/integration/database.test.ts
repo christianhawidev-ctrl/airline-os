@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { afterAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Client, Pool } from 'pg';
-import { challengeTokenDigest, newChallengeToken } from '../../packages/identity/src/index';
-import { consumeChallenge } from '../../packages/identity/src/service';
+import { challengeTokenDigest, contactLookupDigest, newChallengeToken } from '../../packages/identity/src/index';
+import { consumeChallenge, registerPublicIdentity } from '../../packages/identity/src/service';
 const url = process.env.DATABASE_URL;
 const client = url ? new Client({ connectionString: url, application_name: 'aviation-os-test' }) : undefined;
 if (client) await client.connect();
@@ -34,6 +35,23 @@ describe('local PostgreSQL integration', () => {
       }
       await expect(client!.query('insert into aos_identity.contact(principal_id, realm, kind, encrypted_value, encryption_key_version, lookup_digest) values ($1,$2,$3,$4,$5,$6)', [member.rows[0]!.id, 'customer', 'email', Buffer.from('synthetic'), 'test-v1', 'b'.repeat(64)])).rejects.toMatchObject({ code: '23503' });
     } finally { await client!.query('ROLLBACK'); }
+  });
+  it.skipIf(!client)('registers a pending public identity, encrypts contact data, and returns a generic duplicate result', async () => {
+    process.env.CONTACT_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64');
+    process.env.CONTACT_LOOKUP_KEY ??= Buffer.alloc(32, 9).toString('base64');
+    const pool = new Pool({ connectionString: url, max: 4 });
+    const delivery = { deliver: vi.fn(async () => undefined) };
+    const email = `p03-${randomUUID()}@example.test`;
+    try {
+      const first = await registerPublicIdentity(pool, { realm: 'customer', email, password: 'a sufficiently long password phrase' }, delivery);
+      const duplicate = await registerPublicIdentity(pool, { realm: 'customer', email: email.toUpperCase(), password: 'a sufficiently long password phrase' }, delivery);
+      expect(first).toEqual({ accepted: true });
+      expect(duplicate).toEqual(first);
+      expect(delivery.deliver).toHaveBeenCalledTimes(1);
+      const stored = await pool.query<{ status: string; encrypted_value: Buffer }>("select c.status,c.encrypted_value from aos_identity.contact c where c.lookup_digest=$1 and c.realm='customer'", [contactLookupDigest(email)]);
+      expect(stored.rows[0]!.status).toBe('pending');
+      expect(stored.rows[0]!.encrypted_value.toString()).not.toContain(email);
+    } finally { await pool.end(); }
   });
   it.skipIf(!client)('consumes a matching verification challenge only once under concurrent requests', async () => {
     process.env.CONTACT_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64');
