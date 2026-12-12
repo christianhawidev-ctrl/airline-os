@@ -23,7 +23,6 @@ export async function registerPublicIdentity(pool: Pool, input: RegistrationInpu
   if (!['applicant', 'member', 'customer'].includes(input.realm)) throw new Error('Public registration is not enabled for this realm.');
   const email = normalizeEmail(input.email);
   const digest = contactLookupDigest(email);
-  const passwordHash = await hashPassword(input.password);
   const token = newChallengeToken();
   const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS);
   const encrypted = encryptContact(email);
@@ -49,6 +48,7 @@ export async function registerPublicIdentity(pool: Pool, input: RegistrationInpu
       'SELECT id FROM aos_identity.contact WHERE realm=$1 AND kind=$2 AND lookup_digest=$3 FOR UPDATE',
       [input.realm, 'email', digest]);
     if (existing.rowCount === 0) {
+      const passwordHash = await hashPassword(input.password);
       const principal = await client.query<{ id: string }>(
         'INSERT INTO aos_identity.principal(realm) VALUES ($1) RETURNING id', [input.realm]);
       const principalId = principal.rows[0]!.id;
