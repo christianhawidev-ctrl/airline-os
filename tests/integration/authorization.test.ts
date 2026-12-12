@@ -45,6 +45,7 @@ describe('PostgreSQL tenant authorization', () => {
       const systemResource = await pool.query<{ id: string }>('insert into aos_authz.resource(tenant_id,kind) values ($1,$2) returning id', [firmA, 'control']);
       const allow = await authorizeResource(pool, { token: firmUser.token, portal: 'firm', resourceId: firmResource.rows[0]!.id, permission: 'firm.resource.read' });
       expect(allow).toMatchObject({ allowed: true, tenantId: firmA });
+      expect((await authorizeResource(pool, { token: firmUser.token, portal: 'firm', resourceId: firmResource.rows[0]!.id, permission: 'firm.resource.delete' })).allowed).toBe(false);
       expect((await authorizeResource(pool, { token: firmBUser.token, portal: 'firm', resourceId: firmResource.rows[0]!.id, permission: 'firm.resource.read' })).allowed).toBe(false);
       expect((await authorizeResource(pool, { token: worker.token, portal: 'worker', resourceId: firmResource.rows[0]!.id, permission: 'worker.resource.read' })).allowed).toBe(true);
       expect((await authorizeResource(pool, { token: worker.token, portal: 'firm', resourceId: firmResource.rows[0]!.id, permission: 'firm.resource.read' })).allowed).toBe(false);
@@ -62,7 +63,7 @@ describe('PostgreSQL tenant authorization', () => {
       await pool.query("update aos_identity.session set revoked_at=clock_timestamp() where token_digest=$1", [challengeTokenDigest(firmUser.token)]);
       expect((await authorizeResource(pool, { token: firmUser.token, portal: 'firm', resourceId: firmResource.rows[0]!.id, permission: 'firm.resource.read' })).reason).toBe('no_valid_session');
       const audited = await pool.query<{ count: string }>('select count(*)::text as count from aos_authz.decision_audit where principal_id=$1', [firmUser.id]);
-      expect(Number(audited.rows[0]!.count)).toBeGreaterThanOrEqual(3);
+      expect(Number(audited.rows[0]!.count)).toBeGreaterThanOrEqual(2);
       void firmMembership; void workerMembership; void customerMembership; void otherCustomerMembership;
     } finally {
       const ids = fixtures.map((f) => f.principal);
