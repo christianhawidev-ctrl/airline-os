@@ -184,7 +184,7 @@ async function privilegedActor(pool: Pool, token: string, realm: 'admin' | 'syst
 
 /** Request authority for an already independently-issued identity; this service never creates privileged principals. */
 export async function requestPrivilegedAppointment(pool: Pool, input: { actorToken: string; principalId: string; realm: 'admin' | 'system'; permission: string; reason: string }): Promise<string | null> {
-  if (!UUID.test(input.principalId) || input.reason.trim().length < 10 || input.reason.length > 500 || !/^(admin|system)\.authority\.[a-z][a-z0-9_.-]{1,60}$/.test(input.permission) || !input.permission.startsWith(`${input.realm}.`)) return null;
+  if (!UUID.test(input.principalId) || input.reason.trim().length < 10 || input.reason.length > 500 || !/^(admin|system)\.[a-z][a-z0-9_.-]{1,100}$/.test(input.permission) || !input.permission.startsWith(`${input.realm}.`)) return null;
   const actor = await privilegedActor(pool, input.actorToken, input.realm, `${input.realm}.authority.appoint`);
   if (!actor || actor === input.principalId) return null;
   const target = await pool.query("SELECT 1 FROM aos_identity.principal WHERE id=$1 AND realm=$2 AND status='active'", [input.principalId, input.realm]);
