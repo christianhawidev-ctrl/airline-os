@@ -1,6 +1,6 @@
 import 'server-only';
 import { hash, verify } from '@node-rs/argon2';
-import { createCipheriv, createDecipheriv, createHmac, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { loadConfig } from '../../config/src/index';
 
 const argonPolicy = { algorithm: 2 as const, memoryCost: 19_456, timeCost: 2, parallelism: 1, outputLen: 32 } as const;
@@ -55,3 +55,31 @@ export function challengeTokenDigest(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 export function newChallengeToken(): string { return randomBytes(32).toString('base64url'); }
+
+/** Generate a 160-bit secret for an authenticator factor. Persist only encrypted at rest. */
+export function newTotpSecret(): Buffer { return randomBytes(20); }
+
+/** RFC 6238 six-digit SHA-1 TOTP primitive. The caller must atomically consume the returned counter. */
+export function totpCode(secret: Buffer, counter: number): string {
+  if (secret.length < 16 || !Number.isSafeInteger(counter) || counter < 0) throw new Error('Invalid TOTP secret or counter.');
+  const movingFactor = Buffer.alloc(8);
+  movingFactor.writeBigUInt64BE(BigInt(counter));
+  const mac = createHmac('sha1', secret).update(movingFactor).digest();
+  const offset = mac[mac.length - 1]! & 0x0f;
+  const binary = ((mac[offset]! & 0x7f) << 24) | (mac[offset + 1]! << 16) | (mac[offset + 2]! << 8) | mac[offset + 3]!;
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+/** Return the matched time-step for replay prevention, or null; no unbounded clock drift. */
+export function verifyTotp(secret: Buffer, code: string, unixTimeMs = Date.now(), allowedDriftSteps = 1): number | null {
+  if (secret.length < 16 || !/^\d{6}$/.test(code) || !Number.isFinite(unixTimeMs) || unixTimeMs < 0 || !Number.isInteger(allowedDriftSteps) || allowedDriftSteps < 0 || allowedDriftSteps > 1) return null;
+  const currentStep = Math.floor(unixTimeMs / 30_000);
+  const supplied = Buffer.from(code, 'ascii');
+  for (let drift = -allowedDriftSteps; drift <= allowedDriftSteps; drift++) {
+    const step = currentStep + drift;
+    if (step < 0) continue;
+    const expected = Buffer.from(totpCode(secret, step), 'ascii');
+    if (timingSafeEqual(supplied, expected)) return step;
+  }
+  return null;
+}

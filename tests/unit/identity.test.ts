@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hashPassword, verifyPassword, validatePassword, contactLookupDigest, decryptContact, encryptContact, normalizeEmail, challengeTokenDigest, newChallengeToken } from '../../packages/identity/src/index';
+import { hashPassword, verifyPassword, validatePassword, contactLookupDigest, decryptContact, encryptContact, normalizeEmail, challengeTokenDigest, newChallengeToken, newTotpSecret, totpCode, verifyTotp } from '../../packages/identity/src/index';
+import { decryptMfaSecret, encryptMfaSecret, LocalDevelopmentMfaKeyProvider } from '../../packages/identity/src/mfa-crypto';
 const oldEncryption = process.env.CONTACT_ENCRYPTION_KEY;
 const oldLookup = process.env.CONTACT_LOOKUP_KEY;
 const testKey = Buffer.alloc(32, 0x2a).toString('base64');
@@ -38,5 +39,29 @@ describe('identity primitives', () => {
     expect(challengeTokenDigest(token)).toMatch(/^[a-f0-9]{64}$/);
     expect(challengeTokenDigest(token)).not.toContain(token);
     expect(() => challengeTokenDigest('not-a-token')).toThrow(/malformed/);
+  });
+  it('encrypts TOTP secrets with principal/purpose-bound AAD and rejects unknown keys', async () => {
+    const provider = new LocalDevelopmentMfaKeyProvider('local-key-v1', Buffer.alloc(32, 0x73), 'test');
+    const seed = newTotpSecret();
+    const encrypted = await encryptMfaSecret(provider, 'principal-a', 'totp-enrollment', seed);
+    expect(encrypted.ciphertext).not.toEqual(seed);
+    await expect(decryptMfaSecret(provider, 'principal-a', 'totp-enrollment', encrypted)).resolves.toEqual(seed);
+    await expect(decryptMfaSecret(provider, 'principal-b', 'totp-enrollment', encrypted)).rejects.toThrow();
+    await expect(decryptMfaSecret(provider, 'principal-a', 'totp-factor', encrypted)).rejects.toThrow();
+    await expect(decryptMfaSecret({ currentKey: provider.currentKey.bind(provider), keyById: async () => null }, 'principal-a', 'totp-enrollment', encrypted)).rejects.toThrow(/unavailable/);
+    expect(() => new LocalDevelopmentMfaKeyProvider('prod', Buffer.alloc(32), 'production')).toThrow(/forbidden/);
+  });
+  it('generates six-digit TOTP and accepts only the bounded adjacent time steps', () => {
+    const secret = Buffer.from('12345678901234567890');
+    expect(totpCode(secret, 1)).toBe('287082');
+    const timestamp = 59_000;
+    expect(verifyTotp(secret, '287082', timestamp, 0)).toBe(1);
+    expect(verifyTotp(secret, '287082', timestamp, 1)).toBe(1);
+    expect(verifyTotp(secret, '287083', timestamp, 1)).toBeNull();
+    expect(verifyTotp(secret, '287082', timestamp, 2)).toBeNull();
+    expect(verifyTotp(secret, '287082', timestamp + 60_000, 0)).toBeNull();
+    expect(verifyTotp(secret, '287082x', timestamp)).toBeNull();
+    expect(() => totpCode(Buffer.alloc(8), 0)).toThrow(/Invalid TOTP/);
+    expect(newTotpSecret()).toHaveLength(20);
   });
 });
