@@ -29,7 +29,7 @@ Install PostgreSQL 17+ locally using the official PostgreSQL installer for Windo
 postgresql://aviation_migrator:LOCAL_ONLY_PASSWORD@127.0.0.1:5432/aviation_os
 ```
 
-Set `DATABASE_REQUIRED=true` and a valid local `DATABASE_URL`, then run:
+Set `DATABASE_REQUIRED=true`, `DATABASE_SCHEMA_VERSION=0001_foundation`, and a valid local `DATABASE_URL`, then run:
 
 ```powershell
 npm run db:migrate

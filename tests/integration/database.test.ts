@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 const url = process.env.DATABASE_URL;
@@ -15,5 +16,18 @@ describe('local PostgreSQL integration', () => {
     expect(result.rows[0]!.checksum).toMatch(/^[a-f0-9]{64}$/);
     const table = await client!.query("select to_regclass('aos_evidence.audit_event') as name");
     expect(table.rows[0]!.name).toBe('aos_evidence.audit_event');
+  });
+  it.skipIf(!client)('refuses an applied migration whose recorded checksum has drifted', async () => {
+    const original = await client!.query<{ checksum: string }>("select checksum from aos_meta.schema_migration where version = '0001_foundation'");
+    expect(original.rowCount).toBe(1);
+    await client!.query("update aos_meta.schema_migration set checksum = $1 where version = '0001_foundation'", ['0'.repeat(64)]);
+    try {
+      let failure = '';
+      try { execFileSync(process.execPath, ['--import', 'tsx', 'scripts/migrate.ts', 'up'], { encoding: 'utf8', env: process.env, stdio: ['ignore', 'pipe', 'pipe'] }); }
+      catch (error) { failure = String((error as { stderr?: string }).stderr ?? error); }
+      expect(failure).toContain('has changed checksum');
+    } finally {
+      await client!.query("update aos_meta.schema_migration set checksum = $1 where version = '0001_foundation'", [original.rows[0]!.checksum]);
+    }
   });
 });

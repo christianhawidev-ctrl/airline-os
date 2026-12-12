@@ -12,11 +12,17 @@ beforeEach(() => {
 
 describe('database-aware readiness', () => {
   it('returns ready when database is reachable', async () => {
-    poolState.query.mockResolvedValue({ rows: [{ '?column?': 1 }] });
+    poolState.query.mockResolvedValue({ rowCount: 1, rows: [{ version: '0001_foundation' }] });
     const response = await GET();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: 'ready', dependencies: { database: 'reachable' } });
     expect(poolState.end).toHaveBeenCalledOnce();
+  });
+  it('fails readiness when the required schema version is absent', async () => {
+    poolState.query.mockResolvedValue({ rowCount: 0, rows: [] });
+    const response = await GET();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ status: 'not-ready', dependencies: { database: 'schema-mismatch' } });
   });
   it('fails closed without exposing connection details when database is unavailable', async () => {
     poolState.query.mockRejectedValue(new Error('password authentication failed for postgresql://super-secret'));

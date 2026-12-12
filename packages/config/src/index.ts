@@ -10,6 +10,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.string().url().optional(),
   DATABASE_REQUIRED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  DATABASE_SCHEMA_VERSION: z.string().regex(/^\d+_[a-z0-9_-]+$/).default('0001_foundation'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   APP_VERSION: z.string().default('0.1.0'),
 }).superRefine((value, ctx) => {

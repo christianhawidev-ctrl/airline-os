@@ -4,61 +4,58 @@ Updated: 2026-12-12 (UTC). Branch: `arena/cd3b304e-airline-os`.
 
 ## Scope and source baseline
 
-The Phase 0 source of truth is preserved under `docs/phase-0/`; it has not been rewritten. Repository checks confirmed 924 requirement rows (925 CSV lines including header), 28 module specifications and 376 logical entity definitions. Phase 0 designs are not evidence of implementation. Keep original requirement IDs and record evidence in this implementation register; no requirement is declared `Verified` without reviewable tests/evidence. No production readiness, aviation operational authority, certification, or live external-provider acceptance is claimed.
+The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been rewritten. Repository check: 924 requirement rows (925 CSV lines including header), 28 module specifications and 376 logical entity definitions. Designs are not implementation evidence. Preserve stable IDs and add implementation evidence here; no row is declared `Verified` without relevant reviewed evidence. No production readiness, aviation operational authority, certification, or live external-provider acceptance is claimed.
 
 ## Phase progression
 
 | Phase | Status | Evidence / remaining gate |
 |---|---|---|
-| P00 | Design baseline and owner execution directive recorded | Q00 design checks were reported in the Phase 0 handoff; the current directive authorises implementation. |
-| P01 | In development | Workspace, application shell, config, logger, health, migration framework, initial SQL, tests and CI workflow exist. Local checks pass, but Q01 still requires an actual PostgreSQL run of migration/up/idempotence/down/reapply, database integration, and CI completion. |
-| P02–P26 | Planned | Preserve dependency ordering and gates in `docs/phase-0/20-roadmap.md`; do not claim completion ahead of evidence. |
+| P00 | Design baseline; owner execution directive received | Q00 structural checks recorded in Phase 0 handoff. |
+| P01 | Q01 passed; hardening regression follow-up in progress | GitHub Actions run `48975693412` at commit `2ebb6f4062410ca23e99051cabdbc5fb4a8fa1c9` passed clean install, invalid-config checks, typecheck/lint/unit, actual PostgreSQL 17 migration up/idempotence/down/reapply, DB integration, build and Chromium E2E. Additional checksum-drift and schema-aware readiness regression tests were added later and require the next CI run. Local PG binary remains incompatible with sandbox; CI provided real disposable PostgreSQL. |
+| P02 | In development | Public five-theme selector; protected route proxy denies all anonymous/fabricated claims on ADMIN/SYSTEM/Firm/Worker/Customer paths. Four Playwright checks pass locally for those routes, environment selection, keyboard movement and horizontal overflow at 320/768/1440. Q02 still needs manual contrast/motion/loading-state review, explicit five-mode access invariance evidence, and latest CI. |
+| P03–P26 | Planned | Follow `docs/phase-0/20-roadmap.md` dependency order; each gate remains mandatory. |
 
-## Current P01 implementation inventory
+## P01 delivered foundation
 
-- npm workspaces with checked-in lockfile; `.npmrc` sets `legacy-peer-deps=true` because npm 10.9.8's ordinary peer-set resolver crashed while generating the original lock. A fresh `npm ci --ignore-scripts` succeeded with this repo config. It is a dependency-resolution compatibility setting, not a production runtime requirement.
-- Strict TypeScript, Next.js app, public page marked local/non-operational, live and DB-aware readiness routes.
-- Zod environment validation, structured JSON logger with recursive secret-field redaction, PostgreSQL pool utility.
-- Transactional checksum-guarded migrations, opt-in local-only rollback limited to the latest applied migration, initial evidence table. This is not the final 376-entity schema, tenant/RLS model, or independent evidence service.
-- Unit tests for config, redaction and readiness reachable/unavailable responses; DB integration tests for version/migration artifacts; Playwright page and liveness smoke tests.
-- GitHub Actions quality workflow with PostgreSQL service, install, static checks, migration idempotence/down/reapply, integration tests, production build and Chromium E2E.
-- Beginner Windows/local guide: `docs/guides/local-development.md`.
+- Exact npm lockfile/workspaces; `.npmrc` opts into legacy peer resolution after npm 10.9.8 resolver failure. Plain `npm ci` now succeeds reproducibly from the repo config. Node engine `>=22.18.0 <25`.
+- Strict TypeScript / Next.js shell and local/non-operational public page. Health endpoints: liveness and readiness. When DB is required, readiness verifies a configured migration version and fails closed without connection details.
+- Zod config validation; `.env.local`/`.env` support for Node CLIs; structured logs with recursive secret-field redaction; pg pool helper.
+- Transactional checksum-guarded migration runner, explicit opt-in loopback-only last-migration rollback, initial schema ledger and evidence primitive. Not the final domain schema, RLS, tenant isolation or independent witness.
+- Unit tests for config, logger, readiness success/unavailable/schema mismatch; PostgreSQL integration tests cover server version, migration artifacts and checksum drift; Playwright smoke; GitHub Actions with disposable PostgreSQL 17.
+- Local/Windows setup guide. No `.bat` launchers yet because authenticated portal entry behavior is pending P02/P03.
 
-## Test record for this execution
+## Evidence / test record
 
 | Command / check | Result |
 |---|---|
-| `npm ci --ignore-scripts --no-progress` | Passed after setting `legacy-peer-deps=true` in `.npmrc`; 241 packages installed from lock. |
-| `npm run typecheck` | Passed. |
-| `npm run lint` | Passed. |
-| `npm run test:unit` | Passed: 3 files, 8 assertions, including readiness DB success/error redaction. |
-| `npm run build` | Passed in the latest full `npm run check`. |
-| `npm run test:integration` (no DATABASE_URL) | Harness passes but both DB tests are skipped. No database verification inferred. |
-| `npm run test:e2e` | Passed 2/2 using local `/tmp` Chromium 133 and its runtime libraries. The normal Playwright browser download was unavailable in the prior sandbox; CI installs its pinned Chromium. |
-| `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/tmp/chromium LD_LIBRARY_PATH=/tmp/aos-review/lib npm run check` | Full local check command passed: config, typecheck, lint, 8 unit assertions, build and 2 browser E2E tests. Integration suite executed with 2 database cases skipped because no local DB is available. |
-| `npm run setup:check`, `npm run config:check` | Passed in prior session. |
-| Local health HTTP smoke | Passed earlier: live/ready 200 in local mode. |
-| PostgreSQL migration up/idempotence/down/reapply | Implemented in scripts/CI workflow but **not yet locally executed** because bundled Postgres cannot load required ICU/libpq shared libraries and no system DB exists. Wait for CI evidence. |
-| `git diff --check` | Passed previously; rerun before commit. |
+| CI run [48975693412](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48975693412) | Passed on commit `2ebb6f4`: locked install; setup/config; typecheck/lint/unit; PG17 migrate twice, rollback/reapply, integration; build; Chromium E2E. This is real PostgreSQL evidence for that commit. |
+| Local `npm ci --ignore-scripts --no-progress` | Passed; installed 241 locked packages using committed repo npm config. |
+| Local `npm run check` | Passed before latest Q01 regression additions: config, typecheck, lint, 8 unit assertions, build, 2 browser E2E. Integration suite was explicitly skipped (no local DB). |
+| Latest ready-route unit tests | Passed locally: 3 readiness cases including schema mismatch / connection error redaction; latest CI rerun pending. |
+| Latest P02 Playwright | Passed 4/4 locally: page label, liveness + ready, deny all five protected audiences despite forged role/tenant claims, keyboard theme change and no horizontal overflow at 320/768/1440 for all five presentation environments. Latest CI rerun pending. |
+| Latest integration tests | No local DB; tests skipped locally. New checksum drift case requires CI result. |
+| Browser E2E | Passed locally with scratch Chromium 133 (`/tmp/chromium`, `/tmp/aos-review/lib`). CI installed its Playwright Chromium and passed on prior commit. |
+| `git diff --cached --check` | Passed before prior commit; rerun after new changes. |
 
-A CI workflow existing in source is not a passing CI result. Capture the real PR check state and fix failures before claiming Q01 completion.
+P01's Q01 baseline is passed by the recorded CI run. Follow-up regression work is not a claim that those new tests have passed until its CI run completes. Requirement-level statuses remain governed by evidence and the Phase 0 traceability rules.
 
-## Known risks / blockers
+## Current P02 work and exact remaining tasks
 
-1. The current sandbox has no runnable PostgreSQL 17+ installation; included embedded native binary depends on absent libraries. GitHub Actions provides a disposable Postgres 17 service for repeatable CI. Developer docs retain a separate locally installed PostgreSQL path.
-2. `.npmrc` enables legacy peer resolution to avoid a reproducible npm arborist failure. The lock is deterministic and clean `npm ci` succeeded using repo config, but review/remove this compatibility flag if dependency peer constraints are normalized.
-3. A local rollback is intentionally denied unless explicitly opted in and loopback-hosted, and only the latest migration is reversible. Never run it against shared or production data.
-4. The initial audit-event table is not yet backed by an independent witness, immutable privileged database role, tenant isolation, or RLS. No protected tenant operations are implemented.
-5. CI outcome is pending; no P01 exit/Q01 pass yet.
+1. Finish the five-theme control with accessible keyboard interaction and persistence, without changing policy or authorization.
+2. Ensure all protected routes and arbitrary nested paths deny anonymous and forged client role/tenant claims before exposing any HTML/data; test cache and failure behavior.
+3. Run Playwright at 320/768/1440px, theme states and keyboard; assess semantic accessibility and no horizontal overflow. Six environments are public plus five selectable presentations; do not conflate them with production deployment environments.
+4. Add preview/test/stage/production environment matrix checks (configuration only); access behavior must remain invariant. No production connections or credentials.
+5. Wait for CI with the new P01 checksum/readiness tests, correct failures, and preserve exact evidence. P02 does not implement authentication; auth is P03. No `.bat` launcher should suggest login works before then.
+6. Complete P02 Q02 evidence before starting P03.
 
-## Exact next tasks
+## Known limitations / blockers
 
-1. Rerun `npm run build`, setup/config checks, unit tests, E2E with the local Chromium path, and `git diff --check` after the migration/CI changes.
-2. Commit the previously untracked Phase 0 baseline documents without modifying their contents; they are now staged alongside the implementation.
-3. Push this update to the current branch and wait for the Actions/PR check. Correct any workflow or migration defects.
-4. If CI passes migration up/idempotence/down/reapply and all Q01 checks, record its run URL, commit, environment and results here, then transition to P02. If CI cannot run, keep P01 in progress and resume the external/local DB blocker.
-5. Continue through later phases in roadmap order only after each gate; carry forward evidence and update this tracker each session.
+- No authentication, actual portals, tenant data, domain modules, user workflows, or live integrations have been built. Protected entrypoints return generic 401 until a server-verified identity/session service exists.
+- Current audit table is not independent witness/immutable security boundary, and no production role or RLS has been installed.
+- Embedded PostgreSQL cannot run in sandbox due missing native shared libraries; CI uses disposable PostgreSQL 17. Developers need supported local PostgreSQL until a compatible embedded runtime is verified.
+- Npm peer workaround remains in `.npmrc`; investigate and remove when package peer graph is normalized.
+- Production environment, legal/regulatory validation, paid services, providers and credentials are not activated.
 
 ## Resume
 
-On the current branch from repository root: `npm ci`, then `npm run check`. For the current environment's Chromium only: `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/tmp/chromium LD_LIBRARY_PATH=/tmp/aos-review/lib npm run test:e2e`. Start with task 1 above. Do not run Phase 0 generators or rewrite `docs/phase-0/requirements.csv`.
+From repository root on the current branch, run `npm ci` then `npm run check`. For this sandbox's browser: `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/tmp/chromium LD_LIBRARY_PATH=/tmp/aos-review/lib npm run test:e2e`. Current work is P02 tasks 1–6 above. Do not run Phase 0 generators or replace its requirements CSV.
