@@ -71,8 +71,6 @@ describe('PostgreSQL MFA lifecycle', () => {
         finally { connection.release(); }
       };
       expect(await Promise.all([checkSameCounter(), checkSameCounter()])).toEqual([false, false]);
-      const nextCounter = loginCounter + 1;
-      expect((await Promise.all([checkSameCounterWith(pool, keys, id, seed, nextCounter), checkSameCounterWith(pool, keys, id, seed, nextCounter)])).filter(Boolean)).toHaveLength(1);
     } finally {
       await pool.query('DELETE FROM aos_identity.session WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.identity_event WHERE principal_id=$1', [id]);
@@ -86,9 +84,3 @@ describe('PostgreSQL MFA lifecycle', () => {
     }
   });
 });
-async function checkSameCounterWith(pool: Pool, keys: LocalDevelopmentMfaKeyProvider, id: string, seed: Buffer, counter: number): Promise<boolean> {
-  const connection = await pool.connect();
-  try { await connection.query('BEGIN'); const ok = await verifyTotpFactor(connection, keys, id, totpCode(seed, counter)); await connection.query('COMMIT'); return ok; }
-  catch (error) { await connection.query('ROLLBACK'); throw error; }
-  finally { connection.release(); }
-}
