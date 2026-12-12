@@ -88,6 +88,7 @@ export async function confirmTotpEnrollment(pool: Pool, keys: MfaKeyProvider, in
     // Enrollment changes authentication policy: revoke prior sessions so none retain password-only assurance.
     await client.query(`UPDATE aos_identity.session SET revoked_at=clock_timestamp() WHERE principal_id=$1 AND revoked_at IS NULL`, [principalId]);
     await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'totp-enrollment-confirmed','allow','sensitive')`, [principalId]);
+    await client.query(`INSERT INTO aos_identity.security_notification(principal_id,event_type) VALUES($1,'mfa-enrolled')`, [principalId]);
     await client.query('COMMIT');
     return true;
   } catch (error) { await rollback(client); throw error; } finally { client.release(); }
@@ -121,8 +122,29 @@ export async function replaceRecoveryCodes(pool: Pool, keys: MfaKeyProvider, inp
       await client.query(`INSERT INTO aos_identity.recovery_code(principal_id,digest) VALUES($1,$2)`, [principalId, digestRecoveryCode(code)]);
     }
     await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'recovery-codes-replaced','allow','sensitive')`, [principalId]);
+    await client.query(`INSERT INTO aos_identity.security_notification(principal_id,event_type) VALUES($1,'recovery-codes-replaced')`, [principalId]);
     await client.query('COMMIT');
     return codes;
+  } catch (error) { await rollback(client); throw error; } finally { client.release(); }
+}
+
+/** Disable the caller's TOTP only after live-session, password and fresh non-replayed TOTP proof. */
+export async function disableTotpFactor(pool: Pool, keys: MfaKeyProvider, input: { sessionToken: string; realm: MfaRealm; currentPassword: string; totpCode: string }): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const principalId = await verifiedSession(client, input);
+    if (!principalId) { await client.query('ROLLBACK'); return false; }
+    if (!await verifyTotpFactor(client, keys, principalId, input.totpCode)) { await client.query('COMMIT'); return false; }
+    const disabled = await client.query(`UPDATE aos_identity.factor SET revoked_at=clock_timestamp()
+      WHERE principal_id=$1 AND factor_type='totp' AND verified_at IS NOT NULL AND revoked_at IS NULL RETURNING id`, [principalId]);
+    if (disabled.rowCount !== 1) { await client.query('ROLLBACK'); return false; }
+    await client.query(`UPDATE aos_identity.principal SET security_epoch=security_epoch+1,updated_at=clock_timestamp() WHERE id=$1`, [principalId]);
+    await client.query(`UPDATE aos_identity.session SET revoked_at=clock_timestamp() WHERE principal_id=$1 AND revoked_at IS NULL`, [principalId]);
+    await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'totp-factor-disabled','allow','sensitive')`, [principalId]);
+    await client.query(`INSERT INTO aos_identity.security_notification(principal_id,event_type) VALUES($1,'mfa-disabled')`, [principalId]);
+    await client.query('COMMIT');
+    return true;
   } catch (error) { await rollback(client); throw error; } finally { client.release(); }
 }
 

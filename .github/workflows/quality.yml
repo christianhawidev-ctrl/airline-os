@@ -52,30 +52,31 @@ jobs:
           DATABASE_REQUIRED: 'true'
       - name: Verify latest migration and MFA schema
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM aos_meta.schema_migration WHERE version='0005_identity_mfa'"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM aos_meta.schema_migration WHERE version='0006_mfa_factor_lifecycle'"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment')"
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
-      - name: Roll back latest migration 0005
-        run: npm run db:rollback:local -- 0005_identity_mfa
+      - name: Roll back latest migration 0006
+        run: npm run db:rollback:local -- 0006_mfa_factor_lifecycle
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'
           ALLOW_MIGRATION_ROLLBACK: 'true'
-      - name: Verify migration 0005 rollback
+      - name: Verify migration 0006 rollback
         run: |
-          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0005_identity_mfa'")" = "0"
-          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment') IS NULL")" = "t"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0006_mfa_factor_lifecycle'")" = "0"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.security_notification') IS NULL")" = "t"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment')")" = "aos_identity.mfa_enrollment"
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
       - run: npm run db:migrate
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'
-      - name: Verify migration 0005 reapplication
+      - name: Verify migration 0006 reapplication
         run: |
-          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0005_identity_mfa'")" = "1"
-          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment')")" = "aos_identity.mfa_enrollment"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0006_mfa_factor_lifecycle'")" = "1"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.security_notification')")" = "aos_identity.security_notification"
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
       - name: Upgrade migration 0005 over representative existing identity records
@@ -109,6 +110,7 @@ jobs:
           export DATABASE_URL=postgresql://aos_test:local_test_only@127.0.0.1:5432/aos_rollback_test
           export DATABASE_REQUIRED=true ALLOW_MIGRATION_ROLLBACK=true
           npm run db:migrate
+          npm run db:rollback:local -- 0006_mfa_factor_lifecycle
           npm run db:rollback:local -- 0005_identity_mfa
           npm run db:rollback:local -- 0004_membership_governance
           test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0004_membership_governance'")" = "0"

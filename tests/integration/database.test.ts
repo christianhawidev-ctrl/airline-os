@@ -28,6 +28,8 @@ describe('local PostgreSQL integration', () => {
     expect(mfa.rows[0]!.factor).toBe('aos_identity.factor');
     const mfaMigration = await client!.query("select version from aos_meta.schema_migration where version='0005_identity_mfa'");
     expect(mfaMigration.rowCount).toBe(1);
+    const lifecycleMigration = await client!.query("select version from aos_meta.schema_migration where version='0006_mfa_factor_lifecycle'");
+    expect(lifecycleMigration.rowCount).toBe(1);
   });
   it.skipIf(!client)('keeps identical contacts separate across realms and rejects a cross-realm binding', async () => {
     await client!.query('BEGIN');

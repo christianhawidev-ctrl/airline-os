@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Client, Pool } from 'pg';
 import { challengeTokenDigest, contactLookupDigest, hashPassword, totpCode } from '../../packages/identity/src/index';
-import { beginTotpEnrollment, confirmTotpEnrollment, digestRecoveryCode, replaceRecoveryCodes, verifyTotpFactor } from '../../packages/identity/src/mfa';
+import { beginTotpEnrollment, confirmTotpEnrollment, digestRecoveryCode, disableTotpFactor, replaceRecoveryCodes, verifyTotpFactor } from '../../packages/identity/src/mfa';
 import { completeMfaLogin } from '../../packages/identity/src/mfa-login';
 import { authenticateWithPassword, type MfaLoginChallenge } from '../../packages/identity/src/service';
 import { LocalDevelopmentMfaKeyProvider } from '../../packages/identity/src/mfa-crypto';
@@ -90,8 +90,29 @@ describe('PostgreSQL MFA lifecycle', () => {
         finally { connection.release(); }
       };
       expect(await Promise.all([checkSameCounter(), checkSameCounter()])).toEqual([false, false]);
+
+      expect(await disableTotpFactor(pool, keys, { sessionToken: 'invalid-session-token', realm, currentPassword: 'mfa enrollment test password long enough', totpCode: totpCode(seed, Math.floor(Date.now() / 30_000) + 2) })).toBe(false);
+      expect(await disableTotpFactor(pool, keys, { sessionToken: loginSession.token, realm, currentPassword: 'wrong password that is long enough', totpCode: totpCode(seed, Math.floor(Date.now() / 30_000) + 2) })).toBe(false);
+      let disableCounter = Math.floor(Date.now() / 30_000);
+      if (disableCounter <= Number((await pool.query<{ counter: string }>("SELECT counter FROM aos_identity.factor WHERE principal_id=$1 AND factor_type='totp' AND revoked_at IS NULL", [id])).rows[0]!.counter)) {
+        await new Promise((resolve) => setTimeout(resolve, (disableCounter + 1) * 30_000 - Date.now() + 100));
+        disableCounter = Math.floor(Date.now() / 30_000);
+      }
+      expect(await disableTotpFactor(pool, keys, { sessionToken: loginSession.token, realm, currentPassword: 'mfa enrollment test password long enough', totpCode: totpCode(seed, disableCounter) })).toBe(true);
+      expect(await disableTotpFactor(pool, keys, { sessionToken: loginSession.token, realm, currentPassword: 'mfa enrollment test password long enough', totpCode: totpCode(seed, disableCounter + 1) })).toBe(false);
+      const disabledState = await pool.query<{ revoked_at: Date | null; security_epoch: string; event_count: string }>(`SELECT f.revoked_at,p.security_epoch,
+        (SELECT count(*) FROM aos_identity.identity_event e WHERE e.principal_id=p.id AND e.action='totp-factor-disabled' AND e.result='allow') AS event_count
+        FROM aos_identity.factor f JOIN aos_identity.principal p ON p.id=f.principal_id WHERE f.principal_id=$1 AND f.factor_type='totp' ORDER BY f.created_at DESC LIMIT 1`, [id]);
+      expect(disabledState.rows[0]!.revoked_at).not.toBeNull();
+      expect(Number(disabledState.rows[0]!.security_epoch)).toBeGreaterThan(Number(principal.rows[0]!.security_epoch));
+      expect(disabledState.rows[0]!.event_count).toBe('1');
+      const notification = await pool.query("SELECT event_type FROM aos_identity.security_notification WHERE principal_id=$1 AND event_type='mfa-disabled'", [id]);
+      expect(notification.rowCount).toBe(1);
+      const disabledSession = await pool.query<{ revoked_at: Date | null }>('SELECT revoked_at FROM aos_identity.session WHERE token_digest=$1', [challengeTokenDigest(loginSession.token)]);
+      expect(disabledSession.rows[0]!.revoked_at).not.toBeNull();
     } finally {
       await pool.query('DELETE FROM aos_identity.session WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.security_notification WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.identity_event WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.factor WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.recovery_code WHERE principal_id=$1', [id]);
@@ -102,5 +123,5 @@ describe('PostgreSQL MFA lifecycle', () => {
       await pool.query('DELETE FROM aos_identity.principal WHERE id=$1', [id]);
       await pool.end();
     }
-  }, 45_000);
+  }, 90_000);
 });
