@@ -11,7 +11,7 @@ The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been 
 | Phase | Status | Evidence / remaining gate |
 |---|---|---|
 | P00 | Design baseline; owner execution directive received | Q00 structural checks recorded in Phase 0 handoff. |
-| P01 | Q01 passed; hardening regression follow-up in progress | GitHub Actions run `48975693412` at commit `2ebb6f4062410ca23e99051cabdbc5fb4a8fa1c9` passed clean install, invalid-config checks, typecheck/lint/unit, actual PostgreSQL 17 migration up/idempotence/down/reapply, DB integration, build and Chromium E2E. Additional checksum-drift and schema-aware readiness regression tests were added later and require the next CI run. Local PG binary remains incompatible with sandbox; CI provided real disposable PostgreSQL. |
+| P01 | Q01 passed | GitHub Actions run `48976158462` at commit `41befa71e99b35cb204c97790a52b4076a5d8c3d` passed clean install, invalid-config checks, typecheck/lint/unit, PostgreSQL 17 migration up/idempotence/down/reapply, DB integration including checksum drift, build and E2E using required database readiness. Local PG binary remains incompatible with sandbox; CI provided real disposable PostgreSQL. |
 | P02 | In development | Public five-theme selector; protected route proxy denies all anonymous/fabricated claims on ADMIN/SYSTEM/Firm/Worker/Customer paths. Four Playwright checks pass locally for those routes, environment selection, keyboard movement and horizontal overflow at 320/768/1440. Q02 still needs manual contrast/motion/loading-state review, explicit five-mode access invariance evidence, and latest CI. |
 | P03–P26 | Planned | Follow `docs/phase-0/20-roadmap.md` dependency order; each gate remains mandatory. |
 
@@ -32,7 +32,7 @@ The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been 
 | Local `npm ci --ignore-scripts --no-progress` | Passed; installed 241 locked packages using committed repo npm config. |
 | Local `npm run check` | Passed before latest Q01 regression additions: config, typecheck, lint, 8 unit assertions, build, 2 browser E2E. Integration suite was explicitly skipped (no local DB). |
 | Latest ready-route unit tests | Passed locally: 3 readiness cases including schema mismatch / connection error redaction; latest CI rerun pending. |
-| Latest P02 Playwright | Passed 4/4 locally: page label, liveness + ready, deny all five protected audiences despite forged role/tenant claims, keyboard theme change and no horizontal overflow at 320/768/1440 for all five presentation environments. Latest CI rerun pending. |
+| Latest P02 Playwright | Passed 6/6 locally: skip-link keyboard, reduced-motion/high-contrast preference, zero automated axe WCAG 2.2 A/AA findings on the public foundation, liveness/readiness, denial on all five protected audience paths including forged claims/nested paths/POST actions, keyboard theme changes and no horizontal overflow at 320/768/1440 across all five display environments. Latest CI rerun pending. |
 | Latest integration tests | No local DB; tests skipped locally. New checksum drift case requires CI result. |
 | Browser E2E | Passed locally with scratch Chromium 133 (`/tmp/chromium`, `/tmp/aos-review/lib`). CI installed its Playwright Chromium and passed on prior commit. |
 | `git diff --cached --check` | Passed before prior commit; rerun after new changes. |
