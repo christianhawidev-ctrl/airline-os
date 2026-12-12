@@ -167,3 +167,78 @@ export async function revokeOrganizationPermission(pool: Pool, input: { actorTok
 }
 
 async function safeRollback(client: PoolClient): Promise<void> { try { await client.query('ROLLBACK'); } catch { /* preserve original */ } }
+
+async function privilegedActor(pool: Pool, token: string, realm: 'admin' | 'system', capability: string): Promise<string | null> {
+  const session = await resolveSession(pool, { token, realm });
+  if (!session) return null;
+  const result = await pool.query<{ principal_id: string }>(
+    `SELECT p.id AS principal_id FROM aos_identity.session s JOIN aos_identity.principal p ON p.id=s.principal_id AND p.realm=s.audience
+     JOIN aos_authz.privileged_authority a ON a.principal_id=p.id AND a.realm=p.realm
+     WHERE s.token_digest=$1 AND s.audience=$2 AND s.principal_epoch=p.security_epoch AND p.status='active'
+       AND s.revoked_at IS NULL AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp()
+       AND a.permission=$3 AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at>clock_timestamp())
+       AND (($2='admin' AND s.assurance IN ('mfa','phishing-resistant')) OR ($2='system' AND s.assurance='phishing-resistant'))`,
+    [challengeTokenDigest(token), realm, capability]);
+  return result.rows[0]?.principal_id ?? null;
+}
+
+/** Request authority for an already independently-issued identity; this service never creates privileged principals. */
+export async function requestPrivilegedAppointment(pool: Pool, input: { actorToken: string; principalId: string; realm: 'admin' | 'system'; permission: string; reason: string }): Promise<string | null> {
+  if (!UUID.test(input.principalId) || input.reason.trim().length < 10 || input.reason.length > 500 || !/^(admin|system)\.authority\.[a-z][a-z0-9_.-]{1,60}$/.test(input.permission) || !input.permission.startsWith(`${input.realm}.`)) return null;
+  const actor = await privilegedActor(pool, input.actorToken, input.realm, `${input.realm}.authority.appoint`);
+  if (!actor || actor === input.principalId) return null;
+  const target = await pool.query("SELECT 1 FROM aos_identity.principal WHERE id=$1 AND realm=$2 AND status='active'", [input.principalId, input.realm]);
+  if (!target.rowCount) return null;
+  const request = await pool.query<{ id: string }>(`INSERT INTO aos_authz.authority_appointment(principal_id,realm,permission,requested_by,reason)
+    VALUES ($1,$2,$3,$4,$5) RETURNING id`, [input.principalId, input.realm, input.permission, actor, input.reason.trim()]);
+  await pool.query(`INSERT INTO aos_authz.decision_audit(principal_id,realm,action,decision,reason)
+    VALUES ($1,$2,'authority.appointment.request','allow','independent_appointment_requested')`, [actor, input.realm]);
+  return request.rows[0]!.id;
+}
+
+/** ADMIN requires a distinct second approver; SYSTEM requires two distinct SYSTEM guardians. */
+export async function approvePrivilegedAppointment(pool: Pool, input: { actorToken: string; appointmentId: string }): Promise<boolean> {
+  if (!UUID.test(input.appointmentId)) return false;
+  const find = await pool.query<{ realm: 'admin' | 'system' }>("SELECT realm FROM aos_authz.authority_appointment WHERE id=$1 AND status='pending'", [input.appointmentId]);
+  if (!find.rowCount) return false;
+  const realm = find.rows[0]!.realm;
+  const actor = await privilegedActor(pool, input.actorToken, realm, `${realm}.authority.approve`);
+  if (!actor) return false;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const appointment = await client.query<{ principal_id: string; requested_by: string; status: string; permission: string }>(
+      'SELECT principal_id,requested_by,status,permission FROM aos_authz.authority_appointment WHERE id=$1 AND realm=$2 FOR UPDATE', [input.appointmentId, realm]);
+    const row = appointment.rows[0];
+    if (!row || row.status !== 'pending' || actor === row.principal_id || actor === row.requested_by) { await client.query('ROLLBACK'); return false; }
+    await client.query('INSERT INTO aos_authz.authority_approval(appointment_id,approver_principal_id) VALUES ($1,$2)', [input.appointmentId, actor]);
+    const approvals = await client.query<{ count: string }>('SELECT count(*)::text AS count FROM aos_authz.authority_approval WHERE appointment_id=$1', [input.appointmentId]);
+    const required = realm === 'system' ? 2 : 1;
+    if (Number(approvals.rows[0]!.count) >= required) {
+      await client.query(`INSERT INTO aos_authz.privileged_authority(principal_id,realm,permission,granted_by) VALUES ($1,$2,$3,$4)
+        ON CONFLICT(principal_id,realm,permission) DO UPDATE SET status='active',granted_by=EXCLUDED.granted_by,granted_at=clock_timestamp(),expires_at=NULL`, [row.principal_id, realm, row.permission, actor]);
+      await client.query("UPDATE aos_authz.authority_appointment SET status='approved',decided_by=$2,decided_at=clock_timestamp() WHERE id=$1", [input.appointmentId, actor]);
+    }
+    await client.query(`INSERT INTO aos_authz.decision_audit(principal_id,realm,action,decision,reason)
+      VALUES ($1,$2,'authority.appointment.approve','allow',$3)`, [actor, realm, Number(approvals.rows[0]!.count) >= required ? 'appointment_quorum_met' : 'approval_recorded_waiting_for_quorum']);
+    await client.query('COMMIT'); return true;
+  } catch (error) { await safeRollback(client); throw error; }
+  finally { client.release(); }
+}
+
+export async function revokePrivilegedAuthority(pool: Pool, input: { actorToken: string; principalId: string; realm: 'admin' | 'system'; permission: string }): Promise<boolean> {
+  if (!UUID.test(input.principalId) || !input.permission.startsWith(`${input.realm}.`)) return false;
+  const actor = await privilegedActor(pool, input.actorToken, input.realm, `${input.realm}.authority.revoke`);
+  if (!actor) return false;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const revoked = await client.query(`UPDATE aos_authz.privileged_authority SET status='revoked'
+      WHERE principal_id=$1 AND realm=$2 AND permission=$3 AND status='active' RETURNING principal_id`, [input.principalId, input.realm, input.permission]);
+    if (revoked.rowCount) await client.query("UPDATE aos_authz.authority_appointment SET status='revoked',decided_by=$2,decided_at=clock_timestamp() WHERE principal_id=$1 AND realm=$3 AND permission=$4 AND status='approved'", [input.principalId, actor, input.realm, input.permission]);
+    await client.query(`INSERT INTO aos_authz.decision_audit(principal_id,realm,action,decision,reason)
+      VALUES ($1,$2,'authority.revoke',$3,$4)`, [actor, input.realm, revoked.rowCount ? 'allow' : 'deny', revoked.rowCount ? 'authority_revoked' : 'authority_not_active']);
+    await client.query('COMMIT'); return revoked.rowCount === 1;
+  } catch (error) { await safeRollback(client); throw error; }
+  finally { client.release(); }
+}
