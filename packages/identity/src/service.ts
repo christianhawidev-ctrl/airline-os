@@ -10,6 +10,7 @@ export interface RegistrationInput { realm: PublicRealm; email: string; password
 export type IdentityRealm = PublicRealm | 'admin' | 'system';
 export interface LoginInput { realm: IdentityRealm; email: string; password: string; }
 export interface AuthenticatedSession { principalId: string; realm: IdentityRealm; token: string; idleExpiresAt: Date; absoluteExpiresAt: Date; assurance: 'password'; }
+export interface ResolvedSession { principalId: string; realm: IdentityRealm; assurance: 'password' | 'mfa' | 'phishing-resistant'; authenticatedAt: Date; idleExpiresAt: Date; absoluteExpiresAt: Date; }
 export interface RegistrationResult { accepted: true; }
 
 const GENERIC_RESULT: RegistrationResult = Object.freeze({ accepted: true });
@@ -148,6 +149,20 @@ export async function authenticateWithPassword(pool: Pool, input: LoginInput): P
 }
 
 /** Atomically consume a token exactly once, with audience, purpose and expiry binding. */
+/** Validate server-side account state and both expiry bounds, then extend idle expiry atomically. */
+export async function resolveSession(pool: Pool, input: { token: string; realm: IdentityRealm }): Promise<ResolvedSession | null> {
+  const digest = challengeTokenDigest(input.token);
+  const result = await pool.query<ResolvedSession>(
+    `UPDATE aos_identity.session s SET idle_expires_at=LEAST(clock_timestamp()+interval '30 minutes',s.absolute_expires_at)
+     FROM aos_identity.principal p
+     WHERE s.principal_id=p.id AND s.audience=p.realm AND s.principal_epoch=p.security_epoch
+       AND p.status='active' AND s.token_digest=$1 AND s.audience=$2 AND s.revoked_at IS NULL
+       AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp()
+     RETURNING s.principal_id,s.audience AS realm,s.assurance,s.authenticated_at,s.idle_expires_at,s.absolute_expires_at`,
+    [digest, input.realm]);
+  return result.rows[0] ?? null;
+}
+
 export async function revokeSession(pool: Pool, input: { token: string; realm: IdentityRealm }): Promise<boolean> {
   const digest = challengeTokenDigest(input.token);
   const result = await pool.query(
