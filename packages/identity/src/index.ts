@@ -40,12 +40,15 @@ export function encryptSensitiveText(value: string): { keyVersion: string; ciphe
 export function encryptContact(email: string): { keyVersion: string; ciphertext: Buffer } {
   return encryptSensitiveText(normalizeEmail(email));
 }
-export function decryptContact(ciphertext: Buffer, keyVersion: string): string {
-  if (keyVersion !== 'local-v1' || ciphertext.length < 30 || ciphertext[0] !== 1) throw new Error('Unsupported encrypted contact format.');
+export function decryptSensitiveText(ciphertext: Buffer, keyVersion: string): string {
+  if (keyVersion !== 'local-v1' || ciphertext.length < 30 || ciphertext[0] !== 1) throw new Error('Unsupported encrypted payload format.');
   const key = secretKey('CONTACT_ENCRYPTION_KEY');
   const decipher = createDecipheriv('aes-256-gcm', key, ciphertext.subarray(1, 13));
   decipher.setAuthTag(ciphertext.subarray(13, 29));
   return decipher.update(ciphertext.subarray(29)).toString('utf8') + decipher.final('utf8');
+}
+export function decryptContact(ciphertext: Buffer, keyVersion: string): string {
+  return decryptSensitiveText(ciphertext, keyVersion);
 }
 export function challengeTokenDigest(token: string): string {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Challenge token is malformed.');

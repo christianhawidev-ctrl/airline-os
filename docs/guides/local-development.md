@@ -55,7 +55,13 @@ The P03 identity primitives require two independent 32-byte local keys for encry
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
-Set the first output as `CONTACT_ENCRYPTION_KEY` and generate a second value for `CONTACT_LOOKUP_KEY`. Loss or rotation requires a planned re-encryption/lookup migration; do not rotate casually. Public registration remains disabled until rate limiting, mail verification delivery and auth/session tests are in place.
+Set the first output as `CONTACT_ENCRYPTION_KEY` and generate a second value for `CONTACT_LOOKUP_KEY`. Loss or rotation requires a planned re-encryption/lookup migration; do not rotate casually.
+
+### Optional local registration simulation
+
+The registration API remains disabled unless explicitly configured. For an isolated local database, set `IDENTITY_PUBLIC_REGISTRATION_ENABLED=true` alongside `DATABASE_REQUIRED=true`, `DATABASE_URL`, and both keys, then apply the migration. Only applicant and customer registration are accepted. The endpoint validates a strict JSON shape and returns a generic response. It does not send email or SMS; delivery is explicitly simulated.
+
+Run `npm run identity:inbox` to inspect/decrypt the last ten simulated challenge messages from the local encrypted database outbox. This is a sensitive developer-only CLI, disabled in production; never expose it through a web route or use real customer data. No live delivery adapter, login, session, recovery, MFA, or complete signup UI exists. Production registration stays unavailable until those components and independent security gates pass.
 
 ## Quality checks
 

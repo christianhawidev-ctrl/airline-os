@@ -25,6 +25,7 @@
     "test:integration": "tsx scripts/local.ts integration",
     "test:e2e": "tsx scripts/local.ts e2e",
     "health:check": "tsx scripts/health.ts",
+    "identity:inbox": "tsx scripts/identity-inbox.ts",
     "test": "npm run test:unit && npm run test:integration",
     "check": "npm run config:check && npm run typecheck && npm run lint && npm test && npm run build && npm run test:e2e"
   },
