@@ -13,7 +13,8 @@
   "scripts": {
     "setup": "tsx scripts/setup.ts",
     "config:check": "tsx scripts/check-config.ts",
-    "db:migrate": "tsx scripts/local.ts migrate",
+    "db:migrate": "tsx scripts/migrate.ts up",
+    "db:rollback:local": "tsx scripts/migrate.ts down",
     "setup:check": "tsx scripts/setup.ts",
     "dev": "tsx scripts/local.ts dev",
     "start": "tsx scripts/local.ts start",
@@ -28,6 +29,8 @@
     "check": "npm run config:check && npm run typecheck && npm run lint && npm test && npm run build && npm run test:e2e"
   },
   "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
     "next": "16.5.1",
     "pg": "^8.16.3",
@@ -37,6 +40,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "^9.39.0",
     "@playwright/test": "1.66.0",
     "@types/node": "^22.18.0",

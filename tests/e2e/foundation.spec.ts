@@ -4,8 +4,13 @@ test('public development landing identifies its non-operational status', async (
   await expect(page.getByRole('heading', { level: 1 })).toContainText('One connected view');
   await expect(page.getByText('LOCAL DEVELOPMENT · NOT OPERATIONAL')).toBeVisible();
 });
-test('liveness endpoint returns the minimal health contract', async ({ request }) => {
-  const response = await request.get('/api/v1/health/live');
-  expect(response.status()).toBe(200);
-  expect(await response.json()).toMatchObject({ status: 'live' });
+test('health endpoints report liveness and verified database schema readiness', async ({ request }) => {
+  const live = await request.get('/api/v1/health/live');
+  expect(live.status()).toBe(200);
+  expect(await live.json()).toMatchObject({ status: 'live' });
+  const ready = await request.get('/api/v1/health/ready');
+  expect(ready.status()).toBe(200);
+  const readyBody = await ready.json();
+  expect(readyBody.status).toBe('ready');
+  expect(readyBody.dependencies.database).toBe(process.env.DATABASE_REQUIRED === 'true' ? 'reachable' : 'not-required-in-local-mode');
 });

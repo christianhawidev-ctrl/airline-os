@@ -4,59 +4,64 @@ Updated: 2026-12-12 (UTC). Branch: `arena/cd3b304e-airline-os`.
 
 ## Scope and source baseline
 
-Phase 0 remains the untouched source of truth in `docs/phase-0/`. A repository check confirmed `requirements.csv` has 925 lines including its header (924 obligations); all 28 module sections and the logical dictionaries exist. Phase 0 designs are not implementation evidence. No requirement is yet marked verified. Baseline status values in the CSV are historical; implementation evidence is tracked here and must later be reconciled row by row without overwriting or deleting the Phase 0 baseline.
+The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been rewritten. Repository check: 924 requirement rows (925 CSV lines including header), 28 module specifications and 376 logical entity definitions. The independent requirement mirror checker `python3 scripts/check-requirements.py` is now part of CI. [`requirements-status.csv`](requirements-status.csv) is the separate execution register: it preserves all Phase 0 fields and adds an execution status, evidence pointer and notes for every stable requirement ID. Its current controlled statuses are Planned, Designed, Implemented, Tested, Verified and Blocked. Broad/partial capabilities are not marked tested; no row is marked `Verified` without independent evidence/review. Designs are not implementation evidence. No production readiness, aviation operational authority, certification, or live external-provider acceptance is claimed.
 
 ## Phase progression
 
 | Phase | Status | Evidence / remaining gate |
 |---|---|---|
-| P00 | Design baseline present; owner go-ahead recorded in session directive | Q00 structural checks were reported previously; no implementation approval evidence artifact yet. |
-| P01 | In development | Scaffold, local web shell, config, live/ready health, migration runner, initial SQL and unit tests exist. Q01 is **not passed**: clean install has not been validated with regular `npm ci`; PostgreSQL native binary is present but cannot execute in this sandbox due missing ICU/libpq shared libraries; actual migrate/rollback/reapply and database negative readiness test remain. CI and Playwright smoke also remain. |
-| P02–P26 | Planned | Preserve dependency ordering in `docs/phase-0/20-roadmap.md`. Continue after P01 gate. |
+| P00 | Design baseline; owner execution directive received | Q00 structural checks recorded in Phase 0 handoff. |
+| P01 | Q01 passed | GitHub Actions run `48976158462` at commit `41befa71e99b35cb204c97790a52b4076a5d8c3d` passed clean install, invalid-config checks, typecheck/lint/unit, PostgreSQL 17 migration up/idempotence/down/reapply, DB integration including checksum drift, build and E2E using required database readiness. Local PG binary remains incompatible with sandbox; CI provided real disposable PostgreSQL. |
+| P02 | Q02 passed | Eight Playwright checks passed locally and in CI run [48976895204](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48976895204) at `d997dd9`: public foundation, no axe WCAG 2.2 A/AA findings for landing/404, keyboard/skip link, high contrast/reduced motion, 200%-equivalent viewport, responsive widths, five presentation themes with identical denial, forged identity/tenant claims rejected on protected paths/POST. No empty business-data state is applicable yet because no data listing is implemented; verify when first data page is added. |
+| P03 | In development | Identity migration defines isolated realms, credentials, encrypted contact fields/key versions, challenge digests, audience-bound sessions, factors, recovery codes, identity events and a persisted rate-limit counter. `packages/identity` has Argon2id/password/contact primitives and a first public registration/contact-verification service with per-realm/address advisory locking, a bounded hourly attempt counter, generic responses, and transactionally consumed audience/purpose/expiry-bound challenge tokens. CI run [48979010016](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48979010016) at `f92a53c` passed clean install, configuration, typecheck/lint, 16 unit tests, migration up/idempotence/down/reapply, six PostgreSQL integration tests (registration duplicate handling, encrypted contact/outbox, concurrent one-use challenge and audience mismatch), build and eight E2E tests. The registration integration test exposed and verified correction of an attempt-count result alias bug. Locally, DB suite remains skipped because no runnable PostgreSQL is available. A persisted encrypted delivery outbox and explicitly labelled, in-memory local delivery simulator now exist; no dispatcher/retry worker or public API route calls the service yet. Login, sessions/cookies/CSRF, MFA, recovery and full security matrix remain; Q03 is unpassed. |
+| P04–P26 | Planned | Follow `docs/phase-0/20-roadmap.md` dependency order; each gate remains mandatory. |
 
-## Current P01 implementation inventory
+## P01 delivered foundation
 
-- Workspace: strict root TypeScript settings, npm workspaces and exact-lockfile install generated; Node engine constraint and local environment template.
-- Web: Next.js application with a public informational landing page explicitly labelled local/non-operational, `/api/v1/health/live`, and `/api/v1/health/ready` (the latter tests PostgreSQL only when `DATABASE_REQUIRED=true` and redacts connection errors).
-- Platform foundations: Zod configuration validation; JSON structured logger with recursive credential-like field redaction; pg connection-pool helper; transactional, checksum-guarded SQL migration runner; initial `aos_meta` migration ledger and append-only audit-event table.
-- Tests: six unit assertions across configuration and logger. No integration/e2e cases yet.
+- Exact npm lockfile/workspaces; `.npmrc` opts into legacy peer resolution after npm 10.9.8 resolver failure. Plain `npm ci` now succeeds reproducibly from the repo config. Node engine `>=22.18.0 <25`.
+- Strict TypeScript / Next.js shell and local/non-operational public page. Health endpoints: liveness and readiness. When DB is required, readiness verifies a configured migration version and fails closed without connection details.
+- Zod config validation; `.env.local`/`.env` support for Node CLIs; structured logs with recursive secret-field redaction; pg pool helper.
+- Transactional checksum-guarded migration runner, explicit opt-in loopback-only last-migration rollback, initial schema ledger and evidence primitive. Not the final domain schema, RLS, tenant isolation or independent witness.
+- Unit tests for config, logger, readiness success/unavailable/schema mismatch; PostgreSQL integration tests cover server version, migration artifacts and checksum drift; Playwright smoke; GitHub Actions with disposable PostgreSQL 17.
+- Local/Windows setup guide. No `.bat` launchers yet because authenticated portal entry behavior is pending P02/P03.
 
-## Actual test record
+## Evidence / test record
 
-| Run | Result |
+| Command / check | Result |
 |---|---|
-| `npm run setup:check` | Passed |
-| `npm run config:check` | Passed with safe local defaults |
-| `npm run typecheck` | Passed after fixes |
-| `npm run test:unit` | Passed: 2 files, 6 assertions |
-| `npm run lint` | Passed |
-| `npm run build` | Passed: public page + two health endpoints |
-| `npm run health:check` with local dev server | Passed: live 200 and ready 200 in default local mode |
-| `npm run test:integration` without `DATABASE_URL` | Harness passed with 1 database case explicitly skipped; no real DB verification claimed. |
-| `npm run test:e2e` | One browserless liveness test passed; landing-page browser test failed because Playwright Chromium is not installed in this environment. Browser install/download is not available from the permitted network hosts. |
-| HTTP smoke (`curl /`, live and ready) | Passed: public HTML and expected health JSON; readiness says database is not required in local mode. Database-required failure case remains untested. |
-| `npm install --no-progress` | Failed twice in npm Arborist peer-set resolution (`edgesOut` null); no lock created on those attempts. |
-| `npm install --ignore-scripts --no-progress --legacy-peer-deps` | Completed; lock created, but using legacy peer resolution is a known install caveat. |
-| Embedded PostgreSQL binary smoke | Blocked in this host: dynamic loader missing `libicui18n.so.60` and `libpq.so.5`; no DB server was started. Not evidence of a PostgreSQL schema failure. |
-| `npm run db:migrate`, database integration, `npm run test:e2e` | Not run / not yet implemented or available. |
+| CI run [48975693412](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48975693412) | Passed on commit `2ebb6f4`: locked install; setup/config; typecheck/lint/unit; PG17 migrate twice, rollback/reapply, integration; build; Chromium E2E. This is real PostgreSQL evidence for that commit. |
+| Local `npm ci --ignore-scripts --no-progress` | Passed; installed 241 locked packages using committed repo npm config. |
+| Local `npm run check` | Passed before latest Q01 regression additions: config, typecheck, lint, 8 unit assertions, build, 2 browser E2E. Integration suite was explicitly skipped (no local DB). |
+| Latest ready-route unit tests | Passed locally: 3 readiness cases including schema mismatch / connection error redaction; latest CI rerun pending. |
+| Latest P02 Playwright | Passed 8/8 locally: skip-link keyboard, reduced-motion/high-contrast preferences, equivalent 200% zoom viewport, automated axe WCAG 2.2 A/AA checks on landing and 404, liveness/readiness, denial on all five protected audience paths including forged claims/nested paths/POST actions, keyboard theme changes and no horizontal overflow at 320/768/1440 across all five display environments. CI run [48976895204](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48976895204) at commit `d997dd9` passed 8 E2E scenarios and the full P01 suite. |
+| Latest P03 checks | Local: 16 unit tests, typecheck, lint, build and 8 E2E pass. Six DB integration cases are skipped locally (no runnable PostgreSQL). CI run [48979010016](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48979010016) at `f92a53c` passed six DB integration cases, including registration duplicate behavior, encrypted delivery outbox, concurrent challenge one-use and audience rejection. The service is not exposed through an API route; no end-to-end registration flow exists. |
+| Latest integration tests | No local DB; tests skipped locally. New checksum drift case requires CI result. |
+| Browser E2E | Passed locally with scratch Chromium 133 (`/tmp/chromium`, `/tmp/aos-review/lib`). CI installed its Playwright Chromium and passed on prior commit. |
+| `git diff --cached --check` | Passed before prior commit; rerun after new changes. |
 
-No feature or requirement is marked `Tested`/`Verified` from these results except the precise local config/logger test behaviors. External activation and production readiness remain blocked/not assessed.
+P01's Q01 baseline is passed by the recorded CI run. Follow-up regression work is not a claim that those new tests have passed until its CI run completes. Requirement-level statuses remain governed by evidence and the Phase 0 traceability rules.
 
-## Risks and blockers
+## P02 evidence and scope boundary
 
-1. Resolve reproducible clean npm installation without relying on `--legacy-peer-deps`, or document and validate a pinned supported install mode. The current lockfile was generated with legacy peer handling; clean `npm ci` is outstanding.
-2. Embedded Postgres packages ship native binaries that do not launch on the current Debian image due dynamic-library compatibility. Keep local instructions flexible: support user-installed PostgreSQL 17+ and investigate a compatible bundled runtime; do not claim embedded DB works.
-3. Initial database schema is intentionally only a P01 evidence primitive, not the 376-entity model, tenant boundary, identity schema, or finished RLS. Do not expose tenant operations until P03/P04 safeguards exist.
-4. Migration rollback mechanism, DB role/grants, RLS policy, DB integration tests, health HTTP tests, Playwright, CI, environment docs and Windows launchers are pending.
+Q02 passed for the implemented P02 surface. The root public foundation has no business data views, so a business “empty result” state is not applicable until domain read screens exist. Authenticated protected route success and login are not P02 capabilities; P03 must provide them before route guards change from deny-all. Keep this distinction explicit in every demo.
 
-## Exact next work
+## Current P03 work and exact remaining tasks
 
-1. Correct P01 npm lock/install strategy and add a supported clean-install CI workflow.
-2. Add safe migration down/reapply procedure with checksum/version checks and a real isolated PostgreSQL integration test (use verified local PostgreSQL or find a compatible local binary; never use production credentials).
-3. Test readiness under DB reachable/disconnected/misconfigured states and verify no DSN/error details leak.
-4. Make Playwright browser installation reproducible from a supported developer setup and run the landing-page smoke; document Windows prerequisites, database setup, commands and troubleshooting.
-5. Add and exercise migration down/reapply or establish a safe explicit reversal protocol, then run full Q01 and append command, environment, expected/observed output, date and artifact references here. Only then transition to P02.
+1. Review the actual PostgreSQL `0002_identity` schema against Phase 0 A-auth definitions; schema now enforces composite principal/realm bindings so the same email can have separate worker/customer credentials without identity linking. Integration test covers same lookup digest across those realms and rejects cross-realm contact binding. Workflow reverses latest migration `0002_identity`. CI run `48977622153` initially failed at `npm ci` because `@aviation/identity` had been added without regenerating the lock. The lockfile was regenerated; corrected CI run [48977751635](https://github.com/christianhawidev-ctrl/airline-os/actions/runs/48977751635) passed clean install, both migrations, rollback/reapply, four real PostgreSQL integration cases (including realm separation and cross-realm rejection), build and eight E2E cases.
+2. First service slice is implemented/tested in `packages/identity/src/service.ts`: public realms exclude admin/system, contact is realm-separated and encrypted, persistent hourly rate-limit and generic response apply, challenge tokens bind purpose/audience/expiry and consume transactionally once. The encrypted transactional outbox and explicitly labelled development-only local simulator are implemented and tested for successful dispatch. Still required: an outbox dispatcher/retry worker, failure/poison-message handling and audit coverage, API route with strict request schema/rate boundary, and browser journey; do not claim user-visible signup yet.
+3. Extend P03 unit coverage for Argon2id, normalized contact HMAC/AES-GCM, tamper rejection, challenge behavior and delivery failures (16 unit checks currently pass); implement MFA enrollment/challenge (WebAuthn preferred; TOTP only with encrypted seed/replay controls), hashed one-use recovery codes, session rotation/revocation, anti-CSRF and audience-specific cookies.
+4. Add real PostgreSQL integration tests for concurrent/replayed/expired challenge consumption, same-email realm separation, password/session revocation, and cross-audience session rejection; add browser login/recovery flows only after service contracts pass.
+5. Keep every protected portal denying access until the verified identity/session service is wired server-side. Then complete Q03 realm/replay/expiry/recovery/session matrix before P04.
+6. Do not claim P02/03 as fully verified by schema build or screens; retain live auth and separate ADMIN/SYSTEM identity as independent subsequent work.
 
-## Resume command
+## Known limitations / blockers
 
-From the repository root on the current branch: `npm ci --legacy-peer-deps` (temporary while resolving lock strategy), then `npm run check`. Resume at the first numbered item under **Exact next work**. Do not rerun Phase 0 generators or replace `requirements.csv`.
+- No authentication, actual portals, tenant data, domain modules, user workflows, or live integrations have been built. Protected entrypoints return generic 401 until a server-verified identity/session service exists.
+- Current audit table is not independent witness/immutable security boundary, and no production role or RLS has been installed.
+- Embedded PostgreSQL cannot run in sandbox due missing native shared libraries; CI uses disposable PostgreSQL 17. Developers need supported local PostgreSQL until a compatible embedded runtime is verified.
+- Npm peer workaround remains in `.npmrc`; investigate and remove when package peer graph is normalized.
+- Production environment, legal/regulatory validation, paid services, providers and credentials are not activated.
+
+## Resume
+
+From repository root on the current branch, run `npm ci` then `npm run check`. For this sandbox's browser: `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/tmp/chromium LD_LIBRARY_PATH=/tmp/aos-review/lib npm run test:e2e`. P03 remains active: finish durable delivery/outbox and transport simulator, then HTTP routes, login/session security, MFA/recovery, and the entire Q03 integration/security matrix before P04. Keep protected routes deny-all until the complete server-side session boundary exists. Do not run Phase 0 generators or replace its requirements CSV.

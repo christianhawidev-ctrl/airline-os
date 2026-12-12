@@ -1,4 +1,8 @@
+import { config as loadDotEnv } from 'dotenv';
 import { z } from 'zod';
+
+// CLI tools and web runtime share the same non-secret local template. Existing process env wins.
+loadDotEnv({ path: ['.env.local', '.env'], quiet: true });
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -6,9 +10,16 @@ const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.string().url().optional(),
   DATABASE_REQUIRED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  DATABASE_SCHEMA_VERSION: z.string().regex(/^\d+_[a-z0-9_-]+$/).default('0002_identity'),
+  CONTACT_ENCRYPTION_KEY: z.string().optional(),
+  CONTACT_LOOKUP_KEY: z.string().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   APP_VERSION: z.string().default('0.1.0'),
 }).superRefine((value, ctx) => {
+  for (const keyName of ['CONTACT_ENCRYPTION_KEY', 'CONTACT_LOOKUP_KEY'] as const) {
+    const key = value[keyName];
+    if (key && (!/^[A-Za-z0-9+/]{43}=$/.test(key) || Buffer.from(key, 'base64').length !== 32)) ctx.addIssue({ code: 'custom', path: [keyName], message: 'Must be a base64-encoded 32-byte key' });
+  }
   if (value.DATABASE_REQUIRED && !value.DATABASE_URL) ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'Required when DATABASE_REQUIRED=true' });
 });
 
