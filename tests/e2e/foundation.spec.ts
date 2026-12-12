@@ -7,8 +7,12 @@ test('public development landing identifies its non-operational status', async (
 test('identity registration and verification stay fail-closed by default', async ({ request }) => {
   const registration = await request.post('/api/v1/identity/register', { data: { realm: 'customer', email: 'fixture@example.test', password: 'a sufficiently long password' } });
   const verification = await request.post('/api/v1/identity/verify-contact', { data: { realm: 'customer', token: 'A'.repeat(43) } });
+  const login = await request.post('/api/v1/identity/login', { data: { realm: 'customer', email: 'fixture@example.test', password: 'sufficiently long password' } });
+  const logout = await request.post('/api/v1/identity/logout', { data: { realm: 'customer' } });
   expect(registration.status()).toBe(503);
   expect(verification.status()).toBe(503);
+  expect(login.status()).toBe(503);
+  expect(logout.status()).toBe(503);
 });
 test('health endpoints report liveness and verified database schema readiness', async ({ request }) => {
   const live = await request.get('/api/v1/health/live');
