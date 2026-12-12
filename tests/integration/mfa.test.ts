@@ -102,5 +102,5 @@ describe('PostgreSQL MFA lifecycle', () => {
       await pool.query('DELETE FROM aos_identity.principal WHERE id=$1', [id]);
       await pool.end();
     }
-  });
+  }, 45_000);
 });
