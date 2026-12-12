@@ -7,7 +7,8 @@ CREATE TABLE aos_identity.principal (
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended','revoked')),
   security_epoch bigint NOT NULL DEFAULT 1 CHECK (security_epoch > 0),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (id, realm)
 );
 CREATE TABLE aos_identity.credential (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -25,19 +26,23 @@ CREATE UNIQUE INDEX credential_one_active_password ON aos_identity.credential(pr
 CREATE UNIQUE INDEX credential_external_reference ON aos_identity.credential(kind, credential_ref) WHERE credential_ref IS NOT NULL;
 CREATE TABLE aos_identity.contact (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  principal_id uuid NOT NULL REFERENCES aos_identity.principal(id) ON DELETE RESTRICT,
+  principal_id uuid NOT NULL,
+  realm text NOT NULL CHECK (realm IN ('applicant','member','customer','admin','system')),
   kind text NOT NULL CHECK (kind IN ('email','phone')),
   encrypted_value bytea NOT NULL,
+  encryption_key_version text NOT NULL,
   lookup_digest text NOT NULL CHECK (lookup_digest ~ '^[a-f0-9]{64}$'),
   verified_at timestamptz,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','verified','revoked')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  UNIQUE(kind, lookup_digest)
+  FOREIGN KEY(principal_id, realm) REFERENCES aos_identity.principal(id, realm) ON DELETE RESTRICT,
+  UNIQUE(kind, realm, lookup_digest),
+  UNIQUE(id, realm)
 );
 CREATE TABLE aos_identity.challenge (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  principal_id uuid REFERENCES aos_identity.principal(id) ON DELETE RESTRICT,
-  contact_id uuid REFERENCES aos_identity.contact(id) ON DELETE RESTRICT,
+  principal_id uuid,
+  contact_id uuid,
   purpose text NOT NULL CHECK (purpose IN ('verify-contact','reset-password','step-up','invite')),
   audience text NOT NULL CHECK (audience IN ('applicant','member','customer','admin','system')),
   token_digest text NOT NULL UNIQUE CHECK (token_digest ~ '^[a-f0-9]{64}$'),
@@ -45,11 +50,13 @@ CREATE TABLE aos_identity.challenge (
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   consumed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  FOREIGN KEY(principal_id, audience) REFERENCES aos_identity.principal(id, realm) ON DELETE RESTRICT,
+  FOREIGN KEY(contact_id, audience) REFERENCES aos_identity.contact(id, realm) ON DELETE RESTRICT,
   CHECK ((principal_id IS NOT NULL) OR (contact_id IS NOT NULL))
 );
 CREATE TABLE aos_identity.session (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  principal_id uuid NOT NULL REFERENCES aos_identity.principal(id) ON DELETE RESTRICT,
+  principal_id uuid NOT NULL,
   token_digest text NOT NULL UNIQUE CHECK (token_digest ~ '^[a-f0-9]{64}$'),
   audience text NOT NULL CHECK (audience IN ('applicant','member','customer','admin','system')),
   principal_epoch bigint NOT NULL CHECK (principal_epoch > 0),
@@ -59,6 +66,7 @@ CREATE TABLE aos_identity.session (
   absolute_expires_at timestamptz NOT NULL,
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  FOREIGN KEY(principal_id, audience) REFERENCES aos_identity.principal(id, realm) ON DELETE RESTRICT,
   CHECK (idle_expires_at <= absolute_expires_at)
 );
 CREATE INDEX session_principal_active ON aos_identity.session(principal_id) WHERE revoked_at IS NULL;

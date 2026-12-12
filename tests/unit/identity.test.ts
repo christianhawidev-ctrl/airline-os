@@ -1,0 +1,42 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hashPassword, verifyPassword, validatePassword, contactLookupDigest, decryptContact, encryptContact, normalizeEmail, challengeTokenDigest, newChallengeToken } from '../../packages/identity/src/index';
+const oldEncryption = process.env.CONTACT_ENCRYPTION_KEY;
+const oldLookup = process.env.CONTACT_LOOKUP_KEY;
+const testKey = Buffer.alloc(32, 0x2a).toString('base64');
+beforeEach(() => {
+  process.env.CONTACT_ENCRYPTION_KEY = testKey;
+  process.env.CONTACT_LOOKUP_KEY = Buffer.alloc(32, 0x3b).toString('base64');
+});
+afterEach(() => {
+  if (oldEncryption === undefined) delete process.env.CONTACT_ENCRYPTION_KEY; else process.env.CONTACT_ENCRYPTION_KEY = oldEncryption;
+  if (oldLookup === undefined) delete process.env.CONTACT_LOOKUP_KEY; else process.env.CONTACT_LOOKUP_KEY = oldLookup;
+});
+describe('identity primitives', () => {
+  it('enforces a long passphrase without truncation', () => {
+    expect(() => validatePassword('short')).toThrow(/15 characters/);
+    expect(() => validatePassword('a'.repeat(1025))).toThrow(/1024 UTF-8 bytes/);
+    expect(() => validatePassword('correct horse battery staple')).not.toThrow();
+  });
+  it('hashes passwords with Argon2id and verifies without revealing the hash', async () => {
+    const encoded = await hashPassword('a sufficiently long local test passphrase');
+    expect(encoded.startsWith('$argon2id$')).toBe(true);
+    await expect(verifyPassword(encoded, 'a sufficiently long local test passphrase')).resolves.toBe(true);
+    await expect(verifyPassword(encoded, 'a different sufficiently long passphrase')).resolves.toBe(false);
+  });
+  it('normalizes contacts, uses keyed lookup digests and authenticated encryption', () => {
+    expect(normalizeEmail('  Pilot@Example.COM ')).toBe('pilot@example.com');
+    expect(contactLookupDigest('Pilot@Example.COM')).toBe(contactLookupDigest('pilot@example.com'));
+    const encrypted = encryptContact('Pilot@Example.COM');
+    expect(encrypted.ciphertext.toString('utf8')).not.toContain('pilot@example.com');
+    expect(decryptContact(encrypted.ciphertext, encrypted.keyVersion)).toBe('pilot@example.com');
+    const altered = Buffer.from(encrypted.ciphertext); altered[altered.length - 1] ^= 1;
+    expect(() => decryptContact(altered, encrypted.keyVersion)).toThrow();
+  });
+  it('creates opaque 256-bit one-use challenge tokens and stores only a digest', () => {
+    const token = newChallengeToken();
+    expect(token).toHaveLength(43);
+    expect(challengeTokenDigest(token)).toMatch(/^[a-f0-9]{64}$/);
+    expect(challengeTokenDigest(token)).not.toContain(token);
+    expect(() => challengeTokenDigest('not-a-token')).toThrow(/malformed/);
+  });
+});

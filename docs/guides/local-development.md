@@ -1,6 +1,6 @@
-# Local development (P01 foundation)
+# Local development (P01–P03 foundations)
 
-Status: foundation is in progress; this guide is not a production deployment guide. Do not use real tenant, passenger, payment, aviation or production credentials in local development.
+Status: P01/Q01 and P02/Q02 are passed; P03 identity implementation is in progress. This guide is not a production deployment guide. Do not use real tenant, passenger, payment, aviation or production credentials in local development.
 
 ## Prerequisites
 
@@ -29,7 +29,7 @@ Install PostgreSQL 17+ locally using the official PostgreSQL installer for Windo
 postgresql://aviation_migrator:LOCAL_ONLY_PASSWORD@127.0.0.1:5432/aviation_os
 ```
 
-Set `DATABASE_REQUIRED=true`, `DATABASE_SCHEMA_VERSION=0001_foundation`, and a valid local `DATABASE_URL`, then run:
+Set `DATABASE_REQUIRED=true`, `DATABASE_SCHEMA_VERSION=0002_identity`, and a valid local `DATABASE_URL`, then run:
 
 ```powershell
 npm run db:migrate
@@ -40,12 +40,22 @@ Migration execution is checksum guarded and transactional. Do not edit an applie
 
 ```powershell
 $env:ALLOW_MIGRATION_ROLLBACK = 'true'
-npm run db:rollback:local -- 0001_foundation
+npm run db:rollback:local -- 0002_identity
 Remove-Item Env:ALLOW_MIGRATION_ROLLBACK
 npm run db:migrate
 ```
 
 Never run rollback against shared or production data. CI tests up/idempotence/down/reapply against an ephemeral PostgreSQL service; the database role/grant model and full tenant schema remain outstanding. Do not use this foundation migration as evidence that tenant RLS or the final domain model exists.
+
+## P03 identity development keys
+
+The P03 identity primitives require two independent 32-byte local keys for encrypted contacts and keyed lookup digests. Generate them separately in PowerShell; keep their values only in ignored `.env.local` and never reuse a production key:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+```
+
+Set the first output as `CONTACT_ENCRYPTION_KEY` and generate a second value for `CONTACT_LOOKUP_KEY`. Loss or rotation requires a planned re-encryption/lookup migration; do not rotate casually. Public registration remains disabled until rate limiting, mail verification delivery and auth/session tests are in place.
 
 ## Quality checks
 
@@ -57,7 +67,7 @@ npm run test:unit
 npm run build
 ```
 
-The migration and e2e suites depend on a verified local database and Playwright browser setup; they are not represented as passing by the commands above. No P01 completion claim until Q01 evidence is recorded in `docs/engineering/implementation-tracker.md`.
+The migration and e2e suites depend on a verified local database and Playwright browser setup; they are not represented as passing by the commands above. P01/Q01 evidence is recorded in `docs/engineering/implementation-tracker.md`; P03 is still incomplete.
 
 ## Troubleshooting
 
@@ -65,6 +75,6 @@ The migration and e2e suites depend on a verified local database and Playwright 
 - Port in use: set `PORT=3001` in the local environment.
 - Readiness is 503 with database required: check local PostgreSQL service state, database name and local login; response intentionally avoids exposing connection details.
 - Native embedded PostgreSQL fails to load a shared library: use a separately installed supported local PostgreSQL for now. Do not copy production credentials into local config.
-- npm peer resolution: use the documented temporary `npm ci --legacy-peer-deps`; investigation remains open.
+- npm peer resolution: repo `.npmrc` enables legacy peer resolution; `npm ci` works with the checked-in lockfile. The compatibility flag remains under review.
 
-Separate `.bat` portal launchers are intentionally deferred until P02 creates and verifies the audience route contracts; no launcher should open a nonexistent or unprotected route.
+Separate `.bat` portal launchers remain deferred until P03 provides working authentication and portal flows; launchers must not suggest a protected portal is usable before then.

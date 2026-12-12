@@ -12,7 +12,7 @@ beforeEach(() => {
 
 describe('database-aware readiness', () => {
   it('returns ready when database is reachable', async () => {
-    poolState.query.mockResolvedValue({ rowCount: 1, rows: [{ version: '0001_foundation' }] });
+    poolState.query.mockResolvedValue({ rowCount: 1, rows: [{ version: '0002_identity' }] });
     const response = await GET();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: 'ready', dependencies: { database: 'reachable' } });

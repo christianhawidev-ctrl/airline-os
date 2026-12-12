@@ -21,6 +21,18 @@ describe('local PostgreSQL integration', () => {
     const principal = await client!.query("select to_regclass('aos_identity.principal') as name");
     expect(principal.rows[0]!.name).toBe('aos_identity.principal');
   });
+  it.skipIf(!client)('keeps identical contacts separate across realms and rejects a cross-realm binding', async () => {
+    await client!.query('BEGIN');
+    try {
+      const member = await client!.query<{ id: string }>("insert into aos_identity.principal(realm) values ('member') returning id");
+      const customer = await client!.query<{ id: string }>("insert into aos_identity.principal(realm) values ('customer') returning id");
+      const digest = 'a'.repeat(64);
+      for (const [principal, realm] of [[member.rows[0]!.id, 'member'], [customer.rows[0]!.id, 'customer']] as const) {
+        await client!.query('insert into aos_identity.contact(principal_id, realm, kind, encrypted_value, encryption_key_version, lookup_digest) values ($1,$2,$3,$4,$5,$6)', [principal, realm, 'email', Buffer.from('synthetic'), 'test-v1', digest]);
+      }
+      await expect(client!.query('insert into aos_identity.contact(principal_id, realm, kind, encrypted_value, encryption_key_version, lookup_digest) values ($1,$2,$3,$4,$5,$6)', [member.rows[0]!.id, 'customer', 'email', Buffer.from('synthetic'), 'test-v1', 'b'.repeat(64)])).rejects.toMatchObject({ code: '23503' });
+    } finally { await client!.query('ROLLBACK'); }
+  });
   it.skipIf(!client)('refuses an applied migration whose recorded checksum has drifted', async () => {
     const original = await client!.query<{ checksum: string }>("select checksum from aos_meta.schema_migration where version = '0001_foundation'");
     expect(original.rowCount).toBe(1);
