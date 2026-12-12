@@ -65,6 +65,7 @@ describe('local PostgreSQL integration', () => {
       const persistedSession = await pool.query('select id from aos_identity.session where token_digest=$1 and audience=$2', [challengeTokenDigest(session!.token), 'customer']);
       expect(persistedSession.rowCount).toBe(1);
       expect((await resolveSession(pool, { token: session!.token, realm: 'customer' }))?.principalId).toBe(session!.principalId);
+      expect(await resolveSession(pool, { token: session!.token, realm: 'member' })).toBeNull();
       expect(await authenticateWithPassword(pool, { realm: 'customer', email, password: 'incorrect but sufficiently long password' })).toBeNull();
       await pool.query('update aos_identity.principal set security_epoch=security_epoch+1 where id=$1', [session!.principalId]);
       expect(await resolveSession(pool, { token: session!.token, realm: 'customer' })).toBeNull();

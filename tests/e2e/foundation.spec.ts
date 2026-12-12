@@ -9,10 +9,12 @@ test('identity registration and verification stay fail-closed by default', async
   const verification = await request.post('/api/v1/identity/verify-contact', { data: { realm: 'customer', token: 'A'.repeat(43) } });
   const login = await request.post('/api/v1/identity/login', { data: { realm: 'customer', email: 'fixture@example.test', password: 'sufficiently long password' } });
   const logout = await request.post('/api/v1/identity/logout', { data: { realm: 'customer' } });
+  const session = await request.get('/api/v1/identity/session?realm=customer');
   expect(registration.status()).toBe(503);
   expect(verification.status()).toBe(503);
   expect(login.status()).toBe(503);
   expect(logout.status()).toBe(503);
+  expect(session.status()).toBe(503);
 });
 test('health endpoints report liveness and verified database schema readiness', async ({ request }) => {
   const live = await request.get('/api/v1/health/live');

@@ -3,6 +3,7 @@ import { POST as register } from '../../apps/web/src/app/api/v1/identity/registe
 import { POST as verify } from '../../apps/web/src/app/api/v1/identity/verify-contact/route';
 import { POST as login } from '../../apps/web/src/app/api/v1/identity/login/route';
 import { POST as logout } from '../../apps/web/src/app/api/v1/identity/logout/route';
+import { GET as session } from '../../apps/web/src/app/api/v1/identity/session/route';
 
 afterEach(() => vi.unstubAllEnvs());
 function enableRoute() {
@@ -25,10 +26,12 @@ describe('public identity HTTP boundaries', () => {
     const verifyResponse = await verify(jsonRequest('/api/v1/identity/verify-contact', {}));
     const loginResponse = await login(jsonRequest('/api/v1/identity/login', {}));
     const logoutResponse = await logout(jsonRequest('/api/v1/identity/logout', {}));
+    const sessionResponse = await session(new Request('http://local/api/v1/identity/session?realm=customer'));
     expect(regResponse.status).toBe(503);
     expect(verifyResponse.status).toBe(503);
     expect(loginResponse.status).toBe(503);
     expect(logoutResponse.status).toBe(503);
+    expect(sessionResponse.status).toBe(503);
     expect(regResponse.headers.get('cache-control')).toBe('no-store');
   });
 
@@ -46,6 +49,14 @@ describe('public identity HTTP boundaries', () => {
     const oversized = await register(new Request('http://local/api/v1/identity/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ' '.repeat(8193) }));
     expect(unsupported.status).toBe(415);
     expect(oversized.status).toBe(413);
+  });
+
+  it('rejects unsupported session audiences and anonymous session lookup before database access', async () => {
+    enableRoute();
+    const invalidAudience = await session(new Request('http://local/api/v1/identity/session?realm=admin'));
+    const noCookie = await session(new Request('http://local/api/v1/identity/session?realm=customer'));
+    expect(invalidAudience.status).toBe(400);
+    expect(noCookie.status).toBe(401);
   });
 
   it('rejects unexpected login fields and logout without same-origin CSRF proof before database access', async () => {
