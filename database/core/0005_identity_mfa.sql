@@ -7,10 +7,10 @@ ALTER TABLE aos_identity.factor ALTER COLUMN counter SET DEFAULT -1;
 ALTER TABLE aos_identity.factor DROP CONSTRAINT factor_counter_check;
 ALTER TABLE aos_identity.factor ADD CONSTRAINT factor_counter_check CHECK (counter >= -1);
 ALTER TABLE aos_identity.factor ADD COLUMN encryption_key_version text;
--- Historical TOTP factors may predate envelope encryption metadata. Preserve them, but the
--- runtime decryptor rejects missing key ids; new verified factors always persist a version.
+-- Historical TOTP factors may predate envelope encryption metadata. Preserve them; the
+-- runtime decryptor rejects missing key ids, while all newly enrolled factors persist a version.
 ALTER TABLE aos_identity.factor ADD CONSTRAINT factor_totp_key_version
-  CHECK ((factor_type='totp' AND (encryption_key_version IS NOT NULL OR verified_at IS NULL)) OR (factor_type='webauthn' AND encryption_key_version IS NULL));
+  CHECK ((factor_type='totp' AND public_key IS NULL) OR (factor_type='webauthn' AND encryption_key_version IS NULL));
 
 CREATE TABLE aos_identity.mfa_enrollment (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
