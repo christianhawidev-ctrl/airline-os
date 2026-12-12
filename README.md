@@ -4,7 +4,7 @@ Aviation OS is being implemented from the complete Phase 0 specification in `doc
 
 ## Current state
 
-- The active implementation register is [`docs/engineering/implementation-tracker.md`](docs/engineering/implementation-tracker.md).
+- The active phase/evidence tracker is [`docs/engineering/implementation-tracker.md`](docs/engineering/implementation-tracker.md); row-level current status is [`docs/engineering/requirements-status.csv`](docs/engineering/requirements-status.csv). The original Phase 0 register remains unchanged.
 - Current phase: P03 identity and authentication, **in development**. P01/Q01 and P02/Q02 have passing gates recorded in the tracker. P03 is not passed. No production readiness or operational aviation capability is claimed.
 - The Phase 0 baseline comprises 924 requirements, 28 module contracts and the original 27-phase roadmap. Do not overwrite its requirements CSV or design records; add implementation evidence to the engineering tracker and preserve requirement IDs.
 - Safety boundary: this platform coordinates information and evidence. It does not control aircraft, issue ATC instructions, approve airworthiness, or replace approved operational systems and human authority.

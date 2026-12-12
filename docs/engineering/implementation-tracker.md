@@ -4,7 +4,7 @@ Updated: 2026-12-12 (UTC). Branch: `arena/cd3b304e-airline-os`.
 
 ## Scope and source baseline
 
-The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been rewritten. Repository check: 924 requirement rows (925 CSV lines including header), 28 module specifications and 376 logical entity definitions. Designs are not implementation evidence. Preserve stable IDs and add implementation evidence here; no row is declared `Verified` without relevant reviewed evidence. No production readiness, aviation operational authority, certification, or live external-provider acceptance is claimed.
+The Phase 0 source of truth is preserved under `docs/phase-0/` and has not been rewritten. Repository check: 924 requirement rows (925 CSV lines including header), 28 module specifications and 376 logical entity definitions. The independent requirement mirror checker `python3 scripts/check-requirements.py` is now part of CI. [`requirements-status.csv`](requirements-status.csv) is the separate execution register: it preserves all Phase 0 fields and adds an execution status, evidence pointer and notes for every stable requirement ID. Its current controlled statuses are Planned, Designed, Implemented, Tested, Verified and Blocked. Broad/partial capabilities are not marked tested; no row is marked `Verified` without independent evidence/review. Designs are not implementation evidence. No production readiness, aviation operational authority, certification, or live external-provider acceptance is claimed.
 
 ## Phase progression
 
