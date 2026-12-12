@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hashPassword, verifyPassword, validatePassword, contactLookupDigest, decryptContact, encryptContact, normalizeEmail, challengeTokenDigest, newChallengeToken, newTotpSecret, totpCode, verifyTotp } from '../../packages/identity/src/index';
 import { decryptMfaSecret, encryptMfaSecret, LocalDevelopmentMfaKeyProvider } from '../../packages/identity/src/mfa-crypto';
+import { digestRecoveryCode, generateRecoveryCodes } from '../../packages/identity/src/mfa';
 const oldEncryption = process.env.CONTACT_ENCRYPTION_KEY;
 const oldLookup = process.env.CONTACT_LOOKUP_KEY;
 const testKey = Buffer.alloc(32, 0x2a).toString('base64');
@@ -50,6 +51,17 @@ describe('identity primitives', () => {
     await expect(decryptMfaSecret(provider, 'principal-a', 'totp-factor', encrypted)).rejects.toThrow();
     await expect(decryptMfaSecret({ currentKey: provider.currentKey.bind(provider), keyById: async () => null }, 'principal-a', 'totp-enrollment', encrypted)).rejects.toThrow(/unavailable/);
     expect(() => new LocalDevelopmentMfaKeyProvider('prod', Buffer.alloc(32), 'production')).toThrow(/forbidden/);
+  });
+  it('generates high-entropy recovery codes and stores only deterministic digests', () => {
+    const codes = generateRecoveryCodes();
+    expect(codes).toHaveLength(10);
+    expect(new Set(codes).size).toBe(10);
+    expect(codes.every((code) => /^[A-F0-9]{32}$/.test(code))).toBe(true);
+    const digest = digestRecoveryCode(codes[0]!);
+    expect(digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(digestRecoveryCode(codes[0]!.toLowerCase())).toBe(digest);
+    expect(digest).not.toContain(codes[0]!.toLowerCase());
+    expect(() => digestRecoveryCode('invalid')).toThrow(/malformed/);
   });
   it('generates six-digit TOTP and accepts only the bounded adjacent time steps', () => {
     const secret = Buffer.from('12345678901234567890');

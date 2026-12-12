@@ -8,7 +8,7 @@ import { localMfaKeyProvider } from '../../../../../../../../../packages/identit
 import { completeMfaLogin } from '../../../../../../../../../packages/identity/src/mfa-login';
 
 export const dynamic = 'force-dynamic';
-const schema = z.object({ realm: z.enum(['applicant','member','customer']), challengeToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().regex(/^\d{6}$/) }).strict();
+const schema = z.object({ realm: z.enum(['applicant','member','customer']), challengeToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().regex(/^(?:\d{6}|[A-Fa-f0-9]{32})$/) }).strict();
 const globalPool = globalThis as typeof globalThis & { aviationIdentityPool?: PgPool };
 function getPool(connectionString: string): PgPool {
   globalPool.aviationIdentityPool ??= new Pool({ connectionString, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 2_000, application_name: 'aviation-os-mfa' });

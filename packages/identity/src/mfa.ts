@@ -1,10 +1,16 @@
 import 'server-only';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { challengeTokenDigest, newTotpSecret, verifyPassword, verifyTotp } from './index';
 import { decryptMfaSecret, encryptMfaSecret, type MfaKeyProvider } from './mfa-crypto';
 
 export type MfaRealm = 'applicant' | 'member' | 'customer';
 const ENROLLMENT_TTL_MS = 10 * 60 * 1000;
+export function generateRecoveryCodes(): string[] { return Array.from({ length: 10 }, () => randomBytes(16).toString('hex').toUpperCase()); }
+export function digestRecoveryCode(code: string): string {
+  if (!/^[A-Fa-f0-9]{32}$/.test(code)) throw new Error('Recovery code is malformed.');
+  return createHash('sha256').update(code.toLowerCase(), 'utf8').digest('hex');
+}
 function base32(bytes: Buffer): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0; let value = 0; let output = '';
   for (const byte of bytes) { value = (value << 8) | byte; bits += 8; while (bits >= 5) { output += alphabet[(value >>> (bits - 5)) & 31]; bits -= 5; } }
@@ -98,6 +104,25 @@ export async function cancelTotpEnrollment(pool: Pool, input: { sessionToken: st
       WHERE id=$1 AND principal_id=$2 AND status='pending' AND expires_at>clock_timestamp() RETURNING id`, [input.enrollmentId, principalId]);
     if (result.rowCount) await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'totp-enrollment-cancelled','record','sensitive')`, [principalId]);
     await client.query('COMMIT'); return result.rowCount === 1;
+  } catch (error) { await rollback(client); throw error; } finally { client.release(); }
+}
+
+/** Replaces recovery codes only after current-password and fresh TOTP verification; plaintext is returned once. */
+export async function replaceRecoveryCodes(pool: Pool, keys: MfaKeyProvider, input: { sessionToken: string; realm: MfaRealm; currentPassword: string; totpCode: string }): Promise<string[] | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const principalId = await verifiedSession(client, input);
+    if (!principalId) { await client.query('ROLLBACK'); return null; }
+    if (!await verifyTotpFactor(client, keys, principalId, input.totpCode)) { await client.query('COMMIT'); return null; }
+    const codes = generateRecoveryCodes();
+    await client.query(`UPDATE aos_identity.recovery_code SET used_at=clock_timestamp() WHERE principal_id=$1 AND used_at IS NULL`, [principalId]);
+    for (const code of codes) {
+      await client.query(`INSERT INTO aos_identity.recovery_code(principal_id,digest) VALUES($1,$2)`, [principalId, digestRecoveryCode(code)]);
+    }
+    await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'recovery-codes-replaced','allow','sensitive')`, [principalId]);
+    await client.query('COMMIT');
+    return codes;
   } catch (error) { await rollback(client); throw error; } finally { client.release(); }
 }
 
