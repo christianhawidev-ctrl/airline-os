@@ -1,6 +1,6 @@
 import 'server-only';
 import type { Pool, PoolClient } from 'pg';
-import { challengeTokenDigest, contactLookupDigest, encryptContact, hashPassword, newChallengeToken, normalizeEmail } from './index';
+import { challengeTokenDigest, contactLookupDigest, encryptContact, encryptSensitiveText, hashPassword, newChallengeToken, normalizeEmail } from './index';
 
 export type PublicRealm = 'applicant' | 'member' | 'customer';
 export interface ChallengeDelivery {
@@ -27,8 +27,9 @@ export async function registerPublicIdentity(pool: Pool, input: RegistrationInpu
   const token = newChallengeToken();
   const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS);
   const encrypted = encryptContact(email);
+  const encryptedPayload = encryptSensitiveText(JSON.stringify({ token, contact: email, realm: input.realm, purpose: 'verify-contact', expiresAt: expiresAt.toISOString() }));
   const client = await pool.connect();
-  let shouldDeliver = false;
+  let outboxId: string | undefined;
   try {
     await client.query('BEGIN');
     // Serialize per realm/address and enforce a bounded attempt window across processes.
@@ -62,16 +63,25 @@ export async function registerPublicIdentity(pool: Pool, input: RegistrationInpu
         `INSERT INTO aos_identity.challenge(principal_id, contact_id, purpose, audience, token_digest, expires_at)
          VALUES ($1,$2,'verify-contact',$3,$4,$5)`,
         [principalId, contact.rows[0]!.id, input.realm, tokenDigest(token), expiresAt]);
-      shouldDeliver = true;
+      const outbox = await client.query<{ id: string }>(
+        `INSERT INTO aos_identity.delivery_outbox(realm,contact_id,purpose,encrypted_payload,encryption_key_version)
+         VALUES ($1,$2,'verify-contact',$3,$4) RETURNING id`,
+        [input.realm, contact.rows[0]!.id, encryptedPayload.ciphertext, encryptedPayload.keyVersion]);
+      outboxId = outbox.rows[0]!.id;
     }
     await client.query('COMMIT');
   } catch (error) {
     await safeRollback(client);
     throw error;
   } finally { client.release(); }
-  if (shouldDeliver) {
-    try { await delivery.deliver({ realm: input.realm, contact: email, purpose: 'verify-contact', token, expiresAt }); }
-    catch { /* Uniform public response; delivery failure is retriable/observable in provider adapter. */ }
+  if (outboxId) {
+    try {
+      await delivery.deliver({ realm: input.realm, contact: email, purpose: 'verify-contact', token, expiresAt });
+      await pool.query(`UPDATE aos_identity.delivery_outbox SET state='delivered', attempt_count=attempt_count+1, delivered_at=clock_timestamp() WHERE id=$1 AND state='pending'`, [outboxId]);
+    } catch {
+      // Persist only an opaque outcome; never expose provider errors or tokens to the caller.
+      await pool.query(`UPDATE aos_identity.delivery_outbox SET state='failed', attempt_count=attempt_count+1 WHERE id=$1 AND state='pending'`, [outboxId]);
+    }
   }
   return GENERIC_RESULT;
 }

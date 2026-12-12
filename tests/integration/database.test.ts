@@ -48,9 +48,14 @@ describe('local PostgreSQL integration', () => {
       expect(first).toEqual({ accepted: true });
       expect(duplicate).toEqual(first);
       expect(delivery.deliver).toHaveBeenCalledTimes(1);
-      const stored = await pool.query<{ status: string; encrypted_value: Buffer }>("select c.status,c.encrypted_value from aos_identity.contact c where c.lookup_digest=$1 and c.realm='customer'", [contactLookupDigest(email)]);
+      const stored = await pool.query<{ status: string; encrypted_value: Buffer; outbox_state: string; encrypted_payload: Buffer }>(
+        `select c.status,c.encrypted_value,o.state as outbox_state,o.encrypted_payload
+         from aos_identity.contact c join aos_identity.delivery_outbox o on o.contact_id=c.id and o.realm=c.realm
+         where c.lookup_digest=$1 and c.realm='customer'`, [contactLookupDigest(email)]);
       expect(stored.rows[0]!.status).toBe('pending');
       expect(stored.rows[0]!.encrypted_value.toString()).not.toContain(email);
+      expect(stored.rows[0]!.outbox_state).toBe('delivered');
+      expect(stored.rows[0]!.encrypted_payload.toString()).not.toContain(email);
     } finally { await pool.end(); }
   });
   it.skipIf(!client)('consumes a matching verification challenge only once under concurrent requests', async () => {

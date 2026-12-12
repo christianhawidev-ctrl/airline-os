@@ -29,13 +29,16 @@ export function normalizeEmail(email: string): string {
 export function contactLookupDigest(email: string): string {
   return createHmac('sha256', secretKey('CONTACT_LOOKUP_KEY')).update(normalizeEmail(email), 'utf8').digest('hex');
 }
-export function encryptContact(email: string): { keyVersion: string; ciphertext: Buffer } {
+export function encryptSensitiveText(value: string): { keyVersion: string; ciphertext: Buffer } {
   const key = secretKey('CONTACT_ENCRYPTION_KEY');
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
-  const ciphertext = Buffer.concat([cipher.update(normalizeEmail(email), 'utf8'), cipher.final()]);
+  const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return { keyVersion: 'local-v1', ciphertext: Buffer.concat([Buffer.from([1]), nonce, tag, ciphertext]) };
+}
+export function encryptContact(email: string): { keyVersion: string; ciphertext: Buffer } {
+  return encryptSensitiveText(normalizeEmail(email));
 }
 export function decryptContact(ciphertext: Buffer, keyVersion: string): string {
   if (keyVersion !== 'local-v1' || ciphertext.length < 30 || ciphertext[0] !== 1) throw new Error('Unsupported encrypted contact format.');

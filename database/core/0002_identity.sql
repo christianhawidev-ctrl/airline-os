@@ -39,6 +39,20 @@ CREATE TABLE aos_identity.contact (
   UNIQUE(kind, realm, lookup_digest),
   UNIQUE(id, realm)
 );
+CREATE TABLE aos_identity.delivery_outbox (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  realm text NOT NULL CHECK (realm IN ('applicant','member','customer')),
+  contact_id uuid NOT NULL,
+  purpose text NOT NULL CHECK (purpose IN ('verify-contact')),
+  encrypted_payload bytea NOT NULL,
+  encryption_key_version text NOT NULL,
+  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','delivered','failed')),
+  attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  delivered_at timestamptz,
+  FOREIGN KEY(contact_id, realm) REFERENCES aos_identity.contact(id, realm) ON DELETE RESTRICT
+);
+CREATE INDEX delivery_outbox_pending ON aos_identity.delivery_outbox(created_at) WHERE state='pending';
 CREATE TABLE aos_identity.rate_limit (
   scope_key text PRIMARY KEY,
   window_started_at timestamptz NOT NULL,
