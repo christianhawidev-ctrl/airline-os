@@ -164,6 +164,36 @@ export async function resolveSession(pool: Pool, input: { token: string; realm: 
   return result.rows[0] ?? null;
 }
 
+/** Rotate a live session token atomically without extending its absolute lifetime. */
+export async function rotateSession(pool: Pool, input: { token: string; realm: IdentityRealm }): Promise<AuthenticatedSession | null> {
+  const oldDigest = challengeTokenDigest(input.token);
+  const token = newChallengeToken();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query<{ principal_id: string; security_epoch: string; assurance: AuthenticatedSession['assurance']; authenticated_at: Date; absolute_expires_at: Date }>(
+      `SELECT s.principal_id,s.principal_epoch AS security_epoch,s.assurance,s.authenticated_at,s.absolute_expires_at
+       FROM aos_identity.session s JOIN aos_identity.principal p ON p.id=s.principal_id AND p.realm=s.audience
+       WHERE s.token_digest=$1 AND s.audience=$2 AND s.revoked_at IS NULL
+         AND s.principal_epoch=p.security_epoch AND p.status='active'
+         AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp()
+       FOR UPDATE OF s,p`, [oldDigest, input.realm]);
+    if (current.rowCount !== 1) { await client.query('ROLLBACK'); return null; }
+    const row = current.rows[0]!;
+    const now = new Date();
+    const idleExpiresAt = new Date(Math.min(now.getTime() + SESSION_IDLE_MS, row.absolute_expires_at.getTime()));
+    const revoked = await client.query(`UPDATE aos_identity.session SET revoked_at=clock_timestamp() WHERE token_digest=$1 AND revoked_at IS NULL RETURNING id`, [oldDigest]);
+    if (revoked.rowCount !== 1) { await client.query('ROLLBACK'); return null; }
+    await client.query(
+      `INSERT INTO aos_identity.session(principal_id,token_digest,audience,principal_epoch,assurance,authenticated_at,idle_expires_at,absolute_expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [row.principal_id, challengeTokenDigest(token), input.realm, row.security_epoch, row.assurance, row.authenticated_at, idleExpiresAt, row.absolute_expires_at]);
+    await client.query('COMMIT');
+    return { principalId: row.principal_id, realm: input.realm, token, idleExpiresAt, absoluteExpiresAt: row.absolute_expires_at, assurance: row.assurance };
+  } catch (error) { await safeRollback(client); throw error; }
+  finally { client.release(); }
+}
+
 export async function revokeSession(pool: Pool, input: { token: string; realm: IdentityRealm }): Promise<boolean> {
   const digest = challengeTokenDigest(input.token);
   const result = await pool.query(
