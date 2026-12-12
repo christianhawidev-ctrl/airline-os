@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Client, Pool } from 'pg';
-import { challengeTokenDigest, hashPassword, totpCode } from '../../packages/identity/src/index';
+import { challengeTokenDigest, contactLookupDigest, hashPassword, totpCode } from '../../packages/identity/src/index';
 import { beginTotpEnrollment, confirmTotpEnrollment, verifyTotpFactor } from '../../packages/identity/src/mfa';
+import { completeMfaLogin } from '../../packages/identity/src/mfa-login';
+import { authenticateWithPassword } from '../../packages/identity/src/service';
 import { LocalDevelopmentMfaKeyProvider } from '../../packages/identity/src/mfa-crypto';
 
 const url = process.env.DATABASE_URL;
@@ -17,9 +19,12 @@ function decodeBase32(value: string): Buffer {
 
 describe('PostgreSQL MFA lifecycle', () => {
   it.skipIf(!client)('persists encrypted enrollment and confirms once, consuming the confirmation counter', async () => {
+    process.env.CONTACT_ENCRYPTION_KEY ??= Buffer.alloc(32, 0x31).toString('base64');
+    process.env.CONTACT_LOOKUP_KEY ??= Buffer.alloc(32, 0x42).toString('base64');
     const pool = new Pool({ connectionString: url, max: 6 });
     const realm = 'customer';
-    const emailDigest = randomUUID().replaceAll('-', '').padEnd(64, 'a').slice(0, 64);
+    const email = `mfa-${randomUUID()}@example.test`;
+    const emailDigest = contactLookupDigest(email);
     const token = randomUUID().replaceAll('-', '').padEnd(43, 'x').slice(0, 43);
     const principal = await pool.query<{ id: string; security_epoch: string }>("INSERT INTO aos_identity.principal(realm,status) VALUES('customer','active') RETURNING id,security_epoch");
     const id = principal.rows[0]!.id;
@@ -45,6 +50,20 @@ describe('PostgreSQL MFA lifecycle', () => {
       const revokedSession = await pool.query("SELECT revoked_at FROM aos_identity.session WHERE token_digest=$1", [challengeTokenDigest(token)]);
       expect(revokedSession.rows[0]!.revoked_at).not.toBeNull();
 
+      const authentication = await authenticateWithPassword(pool, { realm, email, password: 'mfa enrollment test password long enough' }, { allowMfaChallenge: true });
+      expect(authentication && 'challengeToken' in authentication).toBe(true);
+      if (!authentication || !('challengeToken' in authentication)) throw new Error('Expected an MFA challenge.');
+      const loginCounter = counter + 1;
+      const validCode = totpCode(seed, loginCounter);
+      const wrongCode = String((Number(validCode) + 1) % 1_000_000).padStart(6, '0');
+      expect(await completeMfaLogin(pool, keys, { realm, challengeToken: authentication.challengeToken, code: wrongCode })).toBeNull();
+      const completions = await Promise.all([
+        completeMfaLogin(pool, keys, { realm, challengeToken: authentication.challengeToken, code: validCode }),
+        completeMfaLogin(pool, keys, { realm, challengeToken: authentication.challengeToken, code: validCode }),
+      ]);
+      expect(completions.filter(Boolean)).toHaveLength(1);
+      expect(completions.find(Boolean)).toMatchObject({ realm, assurance: 'mfa' });
+
       const checkSameCounter = async () => {
         const connection = await pool.connect();
         try { await connection.query('BEGIN'); const ok = await verifyTotpFactor(connection, keys, id, totpCode(seed, counter)); await connection.query('COMMIT'); return ok; }
@@ -52,7 +71,7 @@ describe('PostgreSQL MFA lifecycle', () => {
         finally { connection.release(); }
       };
       expect(await Promise.all([checkSameCounter(), checkSameCounter()])).toEqual([false, false]);
-      const nextCounter = counter + 1;
+      const nextCounter = loginCounter + 1;
       expect((await Promise.all([checkSameCounterWith(pool, keys, id, seed, nextCounter), checkSameCounterWith(pool, keys, id, seed, nextCounter)])).filter(Boolean)).toHaveLength(1);
     } finally {
       await pool.query('DELETE FROM aos_identity.session WHERE principal_id=$1', [id]);

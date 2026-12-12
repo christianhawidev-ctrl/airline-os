@@ -32,8 +32,12 @@ export async function POST(request: Request) {
     const pool = getPool(config.DATABASE_URL);
     const migration = await pool.query('SELECT 1 FROM aos_meta.schema_migration WHERE version=$1', ['0002_identity']);
     if (migration.rowCount !== 1) return unavailable();
-    const session = await authenticateWithPassword(pool, parsed.data);
-    if (!session) return NextResponse.json({ error: 'Sign-in could not be completed.' }, { status: 401, headers: { 'cache-control': 'no-store' } });
+    const authentication = await authenticateWithPassword(pool, parsed.data, { allowMfaChallenge: true });
+    if (!authentication) return NextResponse.json({ error: 'Sign-in could not be completed.' }, { status: 401, headers: { 'cache-control': 'no-store' } });
+    if ('challengeToken' in authentication) {
+      return NextResponse.json({ status: 'mfa-required', realm: authentication.realm, challengeToken: authentication.challengeToken, expiresAt: authentication.expiresAt.toISOString() }, { status: 202, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+    }
+    const session = authentication;
     const csrf = randomBytes(32).toString('base64url');
     const response = NextResponse.json({ status: 'authenticated', realm: session.realm, csrfToken: csrf }, { headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
     const maxAge = Math.max(1, Math.floor((session.idleExpiresAt.getTime() - Date.now()) / 1000));

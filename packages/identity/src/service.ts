@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Pool, PoolClient } from 'pg';
+import { issueMfaLoginChallenge } from './mfa-login';
 import { challengeTokenDigest, contactLookupDigest, encryptContact, encryptSensitiveText, hashPassword, newChallengeToken, normalizeEmail, verifyPassword } from './index';
 
 export type PublicRealm = 'applicant' | 'member' | 'customer';
@@ -9,7 +10,8 @@ export interface ChallengeDelivery {
 export interface RegistrationInput { realm: PublicRealm; email: string; password: string; }
 export type IdentityRealm = PublicRealm | 'admin' | 'system';
 export interface LoginInput { realm: IdentityRealm; email: string; password: string; }
-export interface AuthenticatedSession { principalId: string; realm: IdentityRealm; token: string; idleExpiresAt: Date; absoluteExpiresAt: Date; assurance: 'password'; }
+export interface AuthenticatedSession { principalId: string; realm: IdentityRealm; token: string; idleExpiresAt: Date; absoluteExpiresAt: Date; assurance: 'password' | 'mfa'; }
+export interface MfaLoginChallenge { challengeToken: string; realm: PublicRealm; expiresAt: Date; }
 export interface ResolvedSession { principalId: string; realm: IdentityRealm; assurance: 'password' | 'mfa' | 'phishing-resistant'; authenticatedAt: Date; idleExpiresAt: Date; absoluteExpiresAt: Date; }
 export interface RegistrationResult { accepted: true; }
 
@@ -95,7 +97,9 @@ const SESSION_IDLE_MS = 30 * 60 * 1000;
 const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 
 /** Password login returns null for unknown, unverified, suspended, locked and invalid accounts. */
-export async function authenticateWithPassword(pool: Pool, input: LoginInput): Promise<AuthenticatedSession | null> {
+export function authenticateWithPassword(pool: Pool, input: LoginInput): Promise<AuthenticatedSession | null>;
+export function authenticateWithPassword(pool: Pool, input: LoginInput, options: { allowMfaChallenge: true }): Promise<AuthenticatedSession | MfaLoginChallenge | null>;
+export async function authenticateWithPassword(pool: Pool, input: LoginInput, options?: { allowMfaChallenge: true }): Promise<AuthenticatedSession | MfaLoginChallenge | null> {
   // This password-only path cannot issue ADMIN, SYSTEM, or non-human sessions. Those realms
   // require independently provisioned credentials and stronger verified assurance ceremonies.
   if (!['applicant', 'member', 'customer'].includes(input.realm)) return null;
@@ -126,10 +130,9 @@ export async function authenticateWithPassword(pool: Pool, input: LoginInput): P
      WHERE p.realm=$1 AND p.status='active' AND a.lookup_digest=$2 LIMIT 1`, [input.realm, digest]);
   const encodedHash = candidate.rows[0]?.secret_hash ?? DUMMY_PASSWORD_HASH;
   if (!await verifyPassword(encodedHash, input.password) || candidate.rowCount !== 1) return null;
-  // Fail closed until the challenge-consumption + TOTP-counter + session-issuance path is wired.
   // Never silently downgrade an enrolled account to password-only authentication.
   const enrolledFactor = await pool.query(`SELECT 1 FROM aos_identity.factor WHERE principal_id=$1 AND factor_type='totp' AND verified_at IS NOT NULL AND revoked_at IS NULL LIMIT 1`, [candidate.rows[0]!.principal_id]);
-  if (enrolledFactor.rowCount) return null;
+  if (enrolledFactor.rowCount) return options ? issueMfaLoginChallenge(pool, candidate.rows[0]!.principal_id, input.realm as PublicRealm) : null;
 
   const token = newChallengeToken();
   const now = new Date();
