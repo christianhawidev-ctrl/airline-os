@@ -50,15 +50,74 @@ jobs:
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'
-      - run: npm run db:rollback:local -- 0004_membership_governance
+      - name: Verify latest migration and MFA schema
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM aos_meta.schema_migration WHERE version='0005_identity_mfa'"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment')"
+        env:
+          DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
+      - name: Roll back latest migration 0005
+        run: npm run db:rollback:local -- 0005_identity_mfa
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'
           ALLOW_MIGRATION_ROLLBACK: 'true'
+      - name: Verify migration 0005 rollback
+        run: |
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0005_identity_mfa'")" = "0"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment') IS NULL")" = "t"
+        env:
+          DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
       - run: npm run db:migrate
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'
+      - name: Verify migration 0005 reapplication
+        run: |
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0005_identity_mfa'")" = "1"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('aos_identity.mfa_enrollment')")" = "aos_identity.mfa_enrollment"
+        env:
+          DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
+      - name: Upgrade migration 0005 over representative existing identity records
+        run: |
+          createdb -h 127.0.0.1 -U aos_test aos_upgrade_test
+          export DATABASE_URL=postgresql://aos_test:local_test_only@127.0.0.1:5432/aos_upgrade_test
+          export DATABASE_REQUIRED=true
+          node_modules/.bin/tsx scripts/migrate.ts up-to 0004_membership_governance
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ DECLARE p uuid; BEGIN
+            INSERT INTO aos_identity.principal(realm,status) VALUES('customer','active') RETURNING id INTO p;
+            INSERT INTO aos_identity.factor(principal_id,factor_type,encrypted_seed,counter,verified_at)
+              VALUES(p,'totp',decode(repeat('ab',49),'hex'),0,clock_timestamp());
+            INSERT INTO aos_identity.recovery_code(principal_id,digest) VALUES(p,repeat('a',64));
+            INSERT INTO aos_identity.challenge(principal_id,purpose,audience,token_digest,expires_at)
+              VALUES(p,'step-up','customer',repeat('b',64),clock_timestamp()+interval '5 minutes');
+            INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class)
+              VALUES(p,'upgrade-fixture','record','test');
+          END $$;
+          SQL
+          npm run db:migrate
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_identity.factor WHERE counter=0 AND encryption_key_version IS NULL")" = "1"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_identity.recovery_code WHERE digest=repeat('a',64)")" = "1"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_identity.challenge WHERE token_digest=repeat('b',64)")" = "1"
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_identity.identity_event WHERE action='upgrade-fixture'")" = "1"
+        env:
+          PGPASSWORD: local_test_only
+      - name: Exercise 0004 rollback only when it is latest in isolated database
+        run: |
+          createdb -h 127.0.0.1 -U aos_test aos_rollback_test
+          export DATABASE_URL=postgresql://aos_test:local_test_only@127.0.0.1:5432/aos_rollback_test
+          export DATABASE_REQUIRED=true ALLOW_MIGRATION_ROLLBACK=true
+          npm run db:migrate
+          npm run db:rollback:local -- 0005_identity_mfa
+          npm run db:rollback:local -- 0004_membership_governance
+          test "$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM aos_meta.schema_migration WHERE version='0004_membership_governance'")" = "0"
+        env:
+          PGPASSWORD: local_test_only
+      - name: Require PostgreSQL for integration tests
+        run: test -n "$DATABASE_URL"
+        env:
+          DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
       - run: npm run test:integration
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test

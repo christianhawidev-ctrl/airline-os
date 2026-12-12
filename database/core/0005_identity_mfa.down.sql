@@ -1,5 +1,6 @@
 DROP INDEX IF EXISTS aos_identity.recovery_code_principal_active;
-DROP INDEX IF EXISTS aos_identity.factor_active_totp;
+DROP INDEX IF EXISTS aos_identity.factor_one_active_totp;
+DROP INDEX IF EXISTS aos_identity.mfa_enrollment_one_pending_per_principal;
 DROP INDEX IF EXISTS aos_identity.mfa_enrollment_expiry;
 DROP TABLE IF EXISTS aos_identity.mfa_enrollment;
 ALTER TABLE aos_identity.factor DROP CONSTRAINT IF EXISTS factor_totp_key_version;

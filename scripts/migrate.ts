@@ -8,7 +8,8 @@ const config = loadConfig();
 if (!config.DATABASE_URL) throw new Error('DATABASE_URL is required to run migrations.');
 const action = process.argv[2] ?? 'up';
 const requestedVersion = process.argv[3];
-if (action !== 'up' && action !== 'down') throw new Error('Usage: npm run db:migrate [-- up] | npm run db:rollback:local -- down <version>');
+if (action !== 'up' && action !== 'up-to' && action !== 'down') throw new Error('Usage: npm run db:migrate [-- up | up-to <version>] | npm run db:rollback:local -- down <version>');
+if (action === 'up-to' && (!requestedVersion || !/^\d+_[a-z0-9_-]+$/.test(requestedVersion))) throw new Error('Provide an exact migration version for up-to.');
 if (action === 'down') {
   if (process.env.ALLOW_MIGRATION_ROLLBACK !== 'true') throw new Error('Rollback refused: set ALLOW_MIGRATION_ROLLBACK=true only for an intentional local rollback.');
   const host = new URL(config.DATABASE_URL).hostname;
@@ -20,7 +21,8 @@ const client = new Client({ connectionString: config.DATABASE_URL, application_n
 await client.connect();
 try {
   const files = (await readdir(resolve('database/core'))).filter((file) => /^\d+_[a-z0-9_-]+\.sql$/.test(file)).sort();
-  if (action === 'up') {
+  if (action === 'up' || action === 'up-to') {
+    if (action === 'up-to' && !files.includes(`${requestedVersion}.sql`)) throw new Error(`Unknown migration target: ${requestedVersion}`);
     for (const file of files) {
       const sql = await readFile(resolve('database/core', file), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');
@@ -34,12 +36,14 @@ try {
           if (existing.rows[0]!.checksum !== checksum) throw new Error(`Applied migration ${version} has changed checksum; restore the original or create a new migration.`);
           await client.query('COMMIT');
           console.log(`already applied ${version}`);
+          if (action === 'up-to' && version === requestedVersion) break;
           continue;
         }
         await client.query(sql);
         await client.query('INSERT INTO aos_meta.schema_migration(version, checksum) VALUES ($1, $2)', [version, checksum]);
         await client.query('COMMIT');
         console.log(`applied ${version}`);
+        if (action === 'up-to' && version === requestedVersion) break;
       } catch (error) { await client.query('ROLLBACK'); throw error; }
     }
   } else {

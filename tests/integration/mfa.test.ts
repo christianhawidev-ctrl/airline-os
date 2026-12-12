@@ -1,0 +1,74 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, describe, expect, it } from 'vitest';
+import { Client, Pool } from 'pg';
+import { challengeTokenDigest, hashPassword, totpCode } from '../../packages/identity/src/index';
+import { beginTotpEnrollment, confirmTotpEnrollment, verifyTotpFactor } from '../../packages/identity/src/mfa';
+import { LocalDevelopmentMfaKeyProvider } from '../../packages/identity/src/mfa-crypto';
+
+const url = process.env.DATABASE_URL;
+const client = url ? new Client({ connectionString: url, application_name: 'aviation-os-mfa-test' }) : undefined;
+if (client) await client.connect();
+afterAll(async () => { await client?.end(); });
+function decodeBase32(value: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0; let buffer = 0; const out: number[] = [];
+  for (const char of value) { buffer = (buffer << 5) | alphabet.indexOf(char); bits += 5; if (bits >= 8) { out.push((buffer >>> (bits - 8)) & 255); bits -= 8; } }
+  return Buffer.from(out);
+}
+
+describe('PostgreSQL MFA lifecycle', () => {
+  it.skipIf(!client)('persists encrypted enrollment and confirms once, consuming the confirmation counter', async () => {
+    const pool = new Pool({ connectionString: url, max: 6 });
+    const realm = 'customer';
+    const emailDigest = randomUUID().replaceAll('-', '').padEnd(64, 'a').slice(0, 64);
+    const token = randomUUID().replaceAll('-', '').padEnd(43, 'x').slice(0, 43);
+    const principal = await pool.query<{ id: string; security_epoch: string }>("INSERT INTO aos_identity.principal(realm,status) VALUES('customer','active') RETURNING id,security_epoch");
+    const id = principal.rows[0]!.id;
+    try {
+      await pool.query("INSERT INTO aos_identity.credential(principal_id,kind,secret_hash) VALUES($1,'password',$2)", [id, await hashPassword('mfa enrollment test password long enough')]);
+      await pool.query("INSERT INTO aos_identity.contact(principal_id,realm,kind,encrypted_value,encryption_key_version,lookup_digest,status,verified_at) VALUES($1,'customer','email',$2,'fixture-v1',$3,'verified',clock_timestamp())", [id, Buffer.from('not-a-real-email'), emailDigest]);
+      await pool.query("INSERT INTO aos_identity.session(principal_id,token_digest,audience,principal_epoch,assurance,authenticated_at,idle_expires_at,absolute_expires_at) VALUES($1,$2,'customer',$3,'password',clock_timestamp(),clock_timestamp()+interval '20 minutes',clock_timestamp()+interval '4 hours')", [id, challengeTokenDigest(token), principal.rows[0]!.security_epoch]);
+      const keys = new LocalDevelopmentMfaKeyProvider('test-v1', Buffer.alloc(32, 0x52), 'test');
+      const input = { sessionToken: token, realm, currentPassword: 'mfa enrollment test password long enough' } as const;
+      const enrollment = await beginTotpEnrollment(pool, keys, input);
+      expect(enrollment).not.toBeNull();
+      const stored = await pool.query<{ encrypted_seed: Buffer; status: string }>('SELECT encrypted_seed,status FROM aos_identity.mfa_enrollment WHERE id=$1', [enrollment!.enrollmentId]);
+      expect(stored.rows[0]!.status).toBe('pending');
+      const seed = decodeBase32(enrollment!.secret);
+      expect(stored.rows[0]!.encrypted_seed.equals(seed)).toBe(false);
+      const counter = Math.floor(Date.now() / 30_000);
+      expect(await confirmTotpEnrollment(pool, keys, { ...input, enrollmentId: enrollment!.enrollmentId, code: totpCode(seed, counter) })).toBe(true);
+      expect(await confirmTotpEnrollment(pool, keys, { ...input, enrollmentId: enrollment!.enrollmentId, code: totpCode(seed, counter + 1) })).toBe(false);
+      const factor = await pool.query<{ encrypted_seed: Buffer; counter: string }>("SELECT encrypted_seed,counter FROM aos_identity.factor WHERE principal_id=$1 AND factor_type='totp' AND revoked_at IS NULL", [id]);
+      expect(factor.rowCount).toBe(1);
+      expect(Number(factor.rows[0]!.counter)).toBe(counter);
+      expect(factor.rows[0]!.encrypted_seed.equals(seed)).toBe(false);
+      const revokedSession = await pool.query("SELECT revoked_at FROM aos_identity.session WHERE token_digest=$1", [challengeTokenDigest(token)]);
+      expect(revokedSession.rows[0]!.revoked_at).not.toBeNull();
+
+      const checkSameCounter = async () => {
+        const connection = await pool.connect();
+        try { await connection.query('BEGIN'); const ok = await verifyTotpFactor(connection, keys, id, totpCode(seed, counter)); await connection.query('COMMIT'); return ok; }
+        catch (error) { await connection.query('ROLLBACK'); throw error; }
+        finally { connection.release(); }
+      };
+      expect(await Promise.all([checkSameCounter(), checkSameCounter()])).toEqual([false, false]);
+      const nextCounter = counter + 1;
+      expect((await Promise.all([checkSameCounterWith(pool, keys, id, seed, nextCounter), checkSameCounterWith(pool, keys, id, seed, nextCounter)])).filter(Boolean)).toHaveLength(1);
+    } finally {
+      await pool.query('DELETE FROM aos_identity.session WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.identity_event WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.factor WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.mfa_enrollment WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.contact WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.credential WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.principal WHERE id=$1', [id]);
+      await pool.end();
+    }
+  });
+});
+async function checkSameCounterWith(pool: Pool, keys: LocalDevelopmentMfaKeyProvider, id: string, seed: Buffer, counter: number): Promise<boolean> {
+  const connection = await pool.connect();
+  try { await connection.query('BEGIN'); const ok = await verifyTotpFactor(connection, keys, id, totpCode(seed, counter)); await connection.query('COMMIT'); return ok; }
+  catch (error) { await connection.query('ROLLBACK'); throw error; }
+  finally { connection.release(); }
+}

@@ -126,6 +126,10 @@ export async function authenticateWithPassword(pool: Pool, input: LoginInput): P
      WHERE p.realm=$1 AND p.status='active' AND a.lookup_digest=$2 LIMIT 1`, [input.realm, digest]);
   const encodedHash = candidate.rows[0]?.secret_hash ?? DUMMY_PASSWORD_HASH;
   if (!await verifyPassword(encodedHash, input.password) || candidate.rowCount !== 1) return null;
+  // Fail closed until the challenge-consumption + TOTP-counter + session-issuance path is wired.
+  // Never silently downgrade an enrolled account to password-only authentication.
+  const enrolledFactor = await pool.query(`SELECT 1 FROM aos_identity.factor WHERE principal_id=$1 AND factor_type='totp' AND verified_at IS NOT NULL AND revoked_at IS NULL LIMIT 1`, [candidate.rows[0]!.principal_id]);
+  if (enrolledFactor.rowCount) return null;
 
   const token = newChallengeToken();
   const now = new Date();
@@ -141,6 +145,10 @@ export async function authenticateWithPassword(pool: Pool, input: LoginInput): P
       await sessionClient.query('ROLLBACK');
       return null;
     }
+    // Enrollment locks this same principal row, closing the race where MFA becomes active
+    // after the earlier password check but before a password-only session is committed.
+    const currentFactor = await sessionClient.query(`SELECT 1 FROM aos_identity.factor WHERE principal_id=$1 AND factor_type='totp' AND verified_at IS NOT NULL AND revoked_at IS NULL LIMIT 1`, [candidate.rows[0]!.principal_id]);
+    if (currentFactor.rowCount) { await sessionClient.query('ROLLBACK'); return null; }
     await sessionClient.query(
       `INSERT INTO aos_identity.session(principal_id,token_digest,audience,principal_epoch,assurance,authenticated_at,idle_expires_at,absolute_expires_at)
        VALUES ($1,$2,$3,$4,'password',$5,$6,$7)`,
