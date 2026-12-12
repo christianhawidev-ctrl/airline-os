@@ -4,6 +4,12 @@ test('public development landing identifies its non-operational status', async (
   await expect(page.getByRole('heading', { level: 1 })).toContainText('One connected view');
   await expect(page.getByText('LOCAL DEVELOPMENT · NOT OPERATIONAL')).toBeVisible();
 });
+test('identity registration and verification stay fail-closed by default', async ({ request }) => {
+  const registration = await request.post('/api/v1/identity/register', { data: { realm: 'customer', email: 'fixture@example.test', password: 'a sufficiently long password' } });
+  const verification = await request.post('/api/v1/identity/verify-contact', { data: { realm: 'customer', token: 'A'.repeat(43) } });
+  expect(registration.status()).toBe(503);
+  expect(verification.status()).toBe(503);
+});
 test('health endpoints report liveness and verified database schema readiness', async ({ request }) => {
   const live = await request.get('/api/v1/health/live');
   expect(live.status()).toBe(200);

@@ -59,7 +59,7 @@ Set the first output as `CONTACT_ENCRYPTION_KEY` and generate a second value for
 
 ### Optional local registration simulation
 
-The registration API remains disabled unless explicitly configured. For an isolated local database, set `IDENTITY_PUBLIC_REGISTRATION_ENABLED=true` alongside `DATABASE_REQUIRED=true`, `DATABASE_URL`, and both keys, then apply the migration. Only applicant and customer registration are accepted. The endpoint validates a strict JSON shape and returns a generic response. It does not send email or SMS; delivery is explicitly simulated.
+The registration and contact-verification APIs remain disabled unless explicitly configured. For an isolated local database, set `IDENTITY_PUBLIC_REGISTRATION_ENABLED=true` alongside `DATABASE_REQUIRED=true`, `DATABASE_URL`, and both keys, then apply the migration. Only applicant and customer registration/verification are accepted. Both endpoints validate strict JSON shapes and use generic responses. The registration endpoint does not send email or SMS; delivery is explicitly simulated. Use the token from the local inbox with `POST /api/v1/identity/verify-contact` to exercise contact proof; never expose the inbox via the web app.
 
 Run `npm run identity:inbox` to inspect/decrypt the last ten simulated challenge messages from the local encrypted database outbox. This is a sensitive developer-only CLI, disabled in production; never expose it through a web route or use real customer data. No live delivery adapter, login, session, recovery, MFA, or complete signup UI exists. Production registration stays unavailable until those components and independent security gates pass.
 
