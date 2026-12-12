@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Client, Pool } from 'pg';
 import { challengeTokenDigest, contactLookupDigest, hashPassword, totpCode } from '../../packages/identity/src/index';
-import { beginTotpEnrollment, confirmTotpEnrollment, verifyTotpFactor } from '../../packages/identity/src/mfa';
+import { beginTotpEnrollment, confirmTotpEnrollment, digestRecoveryCode, replaceRecoveryCodes, verifyTotpFactor } from '../../packages/identity/src/mfa';
 import { completeMfaLogin } from '../../packages/identity/src/mfa-login';
-import { authenticateWithPassword } from '../../packages/identity/src/service';
+import { authenticateWithPassword, type MfaLoginChallenge } from '../../packages/identity/src/service';
 import { LocalDevelopmentMfaKeyProvider } from '../../packages/identity/src/mfa-crypto';
 
 const url = process.env.DATABASE_URL;
@@ -63,6 +63,25 @@ describe('PostgreSQL MFA lifecycle', () => {
       ]);
       expect(completions.filter(Boolean)).toHaveLength(1);
       expect(completions.find(Boolean)).toMatchObject({ realm, assurance: 'mfa' });
+      const loginSession = completions.find((result) => result !== null)!;
+      const currentStep = Math.floor(Date.now() / 30_000);
+      if (currentStep <= loginCounter) await new Promise((resolve) => setTimeout(resolve, (loginCounter + 1) * 30_000 - Date.now() + 100));
+      const recoveryCodes = await replaceRecoveryCodes(pool, keys, { sessionToken: loginSession.token, realm, currentPassword: 'mfa enrollment test password long enough', totpCode: totpCode(seed, Math.floor(Date.now() / 30_000)) });
+      expect(recoveryCodes).toHaveLength(10);
+      if (!recoveryCodes) throw new Error('Expected generated recovery codes.');
+      const storedCodes = await pool.query<{ digest: string; used_at: Date | null }>('SELECT digest,used_at FROM aos_identity.recovery_code WHERE principal_id=$1', [id]);
+      expect(storedCodes.rows).toHaveLength(10);
+      expect(storedCodes.rows.some(({ digest }) => recoveryCodes!.includes(digest))).toBe(false);
+      const recoveryLogins = await Promise.all([
+        authenticateWithPassword(pool, { realm, email, password: 'mfa enrollment test password long enough' }, { allowMfaChallenge: true }),
+        authenticateWithPassword(pool, { realm, email, password: 'mfa enrollment test password long enough' }, { allowMfaChallenge: true }),
+      ]);
+      const challenges = recoveryLogins.filter((result): result is MfaLoginChallenge => Boolean(result && 'challengeToken' in result));
+      expect(challenges).toHaveLength(2);
+      const recoveries = await Promise.all(challenges.map((challenge) => completeMfaLogin(pool, keys, { realm, challengeToken: challenge.challengeToken, code: recoveryCodes![0]! })));
+      expect(recoveries.filter(Boolean)).toHaveLength(1);
+      const consumedCode = await pool.query('SELECT used_at FROM aos_identity.recovery_code WHERE principal_id=$1 AND digest=$2', [id, digestRecoveryCode(recoveryCodes[0]!)]);
+      expect(consumedCode.rows[0]!.used_at).not.toBeNull();
 
       const checkSameCounter = async () => {
         const connection = await pool.connect();
@@ -75,6 +94,7 @@ describe('PostgreSQL MFA lifecycle', () => {
       await pool.query('DELETE FROM aos_identity.session WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.identity_event WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.factor WHERE principal_id=$1', [id]);
+      await pool.query('DELETE FROM aos_identity.recovery_code WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.challenge WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.mfa_enrollment WHERE principal_id=$1', [id]);
       await pool.query('DELETE FROM aos_identity.contact WHERE principal_id=$1', [id]);
@@ -82,5 +102,5 @@ describe('PostgreSQL MFA lifecycle', () => {
       await pool.query('DELETE FROM aos_identity.principal WHERE id=$1', [id]);
       await pool.end();
     }
-  });
+  }, 45_000);
 });

@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Pool } from 'pg';
 import { challengeTokenDigest, newChallengeToken } from './index';
-import { verifyTotpFactor } from './mfa';
+import { digestRecoveryCode, verifyTotpFactor } from './mfa';
 import type { MfaKeyProvider } from './mfa-crypto';
 
 export type MfaLoginRealm = 'applicant' | 'member' | 'customer';
@@ -37,7 +37,18 @@ export async function completeMfaLogin(pool: Pool, keys: MfaKeyProvider, input: 
        AND c.consumed_at IS NULL AND c.expires_at>clock_timestamp() AND c.attempts<5 FOR UPDATE OF c,p`, [digest, input.realm]);
     if (!challenge.rowCount) { await client.query('ROLLBACK'); return null; }
     const row = challenge.rows[0]!;
-    const accepted = await verifyTotpFactor(client, keys, row.principal_id, input.code);
+    let accepted = false;
+    if (/^\d{6}$/.test(input.code)) {
+      accepted = await verifyTotpFactor(client, keys, row.principal_id, input.code);
+    } else if (/^[A-Fa-f0-9]{32}$/.test(input.code)) {
+      const recoveryDigest = digestRecoveryCode(input.code);
+      const consumedRecovery = await client.query(`UPDATE aos_identity.recovery_code SET used_at=clock_timestamp()
+        WHERE principal_id=$1 AND digest=$2 AND used_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp()) RETURNING id`, [row.principal_id, recoveryDigest]);
+      accepted = consumedRecovery.rowCount === 1;
+      await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'recovery-code-authentication',$2,'authentication')`, [row.principal_id, accepted ? 'allow' : 'deny']);
+    } else {
+      await client.query(`INSERT INTO aos_identity.identity_event(principal_id,action,result,risk_class) VALUES($1,'mfa-authentication','deny','authentication')`, [row.principal_id]);
+    }
     if (!accepted) {
       await client.query(`UPDATE aos_identity.challenge SET attempts=attempts+1,consumed_at=CASE WHEN attempts>=4 THEN clock_timestamp() ELSE consumed_at END WHERE id=$1`, [row.id]);
       await client.query('COMMIT'); return null;

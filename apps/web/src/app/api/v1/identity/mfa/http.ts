@@ -16,9 +16,11 @@ export function localIdentityContext(request: Request): { pool: PgPool; sessionT
       const csrfHeader = request.headers.get('x-csrf-token');
       const origin = request.headers.get('origin');
       const expectedOrigin = new URL(request.url).origin;
-      if (!csrfCookie || !csrfHeader || !origin || origin !== expectedOrigin) return null;
-      const left = Buffer.from(decodeURIComponent(csrfCookie)); const right = Buffer.from(csrfHeader);
-      if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+      if (request.method !== 'GET') {
+        if (!csrfCookie || !csrfHeader || !origin || origin !== expectedOrigin) return null;
+        const left = Buffer.from(decodeURIComponent(csrfCookie)); const right = Buffer.from(csrfHeader);
+        if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+      }
       globalPool.aviationIdentityPool ??= new Pool({ connectionString: config.DATABASE_URL, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 2_000, application_name: 'aviation-os-mfa' });
       return { pool: globalPool.aviationIdentityPool, sessionToken: decodeURIComponent(sessionToken), realm };
     }
