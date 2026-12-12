@@ -13,6 +13,8 @@ const schema = z.object({
   DATABASE_SCHEMA_VERSION: z.string().regex(/^\d+_[a-z0-9_-]+$/).default('0002_identity'),
   CONTACT_ENCRYPTION_KEY: z.string().optional(),
   CONTACT_LOOKUP_KEY: z.string().optional(),
+  IDENTITY_PUBLIC_REGISTRATION_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  IDENTITY_AUTH_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   APP_VERSION: z.string().default('0.1.0'),
 }).superRefine((value, ctx) => {
@@ -21,6 +23,8 @@ const schema = z.object({
     if (key && (!/^[A-Za-z0-9+/]{43}=$/.test(key) || Buffer.from(key, 'base64').length !== 32)) ctx.addIssue({ code: 'custom', path: [keyName], message: 'Must be a base64-encoded 32-byte key' });
   }
   if (value.DATABASE_REQUIRED && !value.DATABASE_URL) ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'Required when DATABASE_REQUIRED=true' });
+  if (value.IDENTITY_PUBLIC_REGISTRATION_ENABLED && (!value.DATABASE_URL || !value.DATABASE_REQUIRED || !value.CONTACT_ENCRYPTION_KEY || !value.CONTACT_LOOKUP_KEY)) ctx.addIssue({ code: 'custom', path: ['IDENTITY_PUBLIC_REGISTRATION_ENABLED'], message: 'Public registration requires a required database and both identity keys' });
+  if (value.IDENTITY_AUTH_ENABLED && (!value.DATABASE_URL || !value.DATABASE_REQUIRED || !value.CONTACT_ENCRYPTION_KEY || !value.CONTACT_LOOKUP_KEY)) ctx.addIssue({ code: 'custom', path: ['IDENTITY_AUTH_ENABLED'], message: 'Identity authentication requires a required database and both identity keys' });
 });
 
 export type AppConfig = z.infer<typeof schema>;

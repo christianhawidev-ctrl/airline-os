@@ -55,7 +55,13 @@ The P03 identity primitives require two independent 32-byte local keys for encry
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
-Set the first output as `CONTACT_ENCRYPTION_KEY` and generate a second value for `CONTACT_LOOKUP_KEY`. Loss or rotation requires a planned re-encryption/lookup migration; do not rotate casually. Public registration remains disabled until rate limiting, mail verification delivery and auth/session tests are in place.
+Set the first output as `CONTACT_ENCRYPTION_KEY` and generate a second value for `CONTACT_LOOKUP_KEY`. Loss or rotation requires a planned re-encryption/lookup migration; do not rotate casually.
+
+### Optional local registration simulation
+
+Registration/contact-verification and password login/logout APIs remain disabled unless explicitly configured. For an isolated local database, set `IDENTITY_PUBLIC_REGISTRATION_ENABLED=true` and/or `IDENTITY_AUTH_ENABLED=true` alongside `DATABASE_REQUIRED=true`, `DATABASE_URL`, and both keys, then apply the migration. Only applicant and customer registration/verification are accepted. Both endpoints validate strict JSON shapes and use generic responses. The registration endpoint does not send email or SMS; delivery is explicitly simulated. Use the token from the local inbox with `POST /api/v1/identity/verify-contact` to exercise contact proof; never expose the inbox via the web app.
+
+Run `npm run identity:inbox` to inspect/decrypt the last ten simulated challenge messages from the local encrypted database outbox. This is a sensitive developer-only CLI, disabled in production; never expose it through a web route or use real customer data. The local login/logout endpoints exercise opaque audience-specific host-only cookies and CSRF-protected logout; protected pages still ignore these cookies and deny access until session-validation middleware passes its own tests. There is no live delivery adapter, MFA/recovery, or complete signup UI. Production registration/authentication remain unavailable pending the remaining components and independent security gates.
 
 ## Quality checks
 

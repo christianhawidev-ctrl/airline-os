@@ -1,0 +1,1 @@
+DROP SCHEMA aos_authz CASCADE;

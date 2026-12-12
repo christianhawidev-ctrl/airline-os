@@ -50,7 +50,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'
-      - run: npm run db:rollback:local -- 0002_identity
+      - run: npm run db:rollback:local -- 0004_membership_governance
         env:
           DATABASE_URL: postgresql://aos_test:local_test_only@127.0.0.1:5432/aviation_os_test
           DATABASE_REQUIRED: 'true'

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Client, Pool } from 'pg';
 import { challengeTokenDigest, contactLookupDigest, newChallengeToken } from '../../packages/identity/src/index';
-import { consumeChallenge, registerPublicIdentity } from '../../packages/identity/src/service';
+import { authenticateWithPassword, consumeChallenge, registerPublicIdentity, resolveSession, revokeSession, rotateSession, type ChallengeDelivery } from '../../packages/identity/src/service';
 const url = process.env.DATABASE_URL;
 const client = url ? new Client({ connectionString: url, application_name: 'aviation-os-test' }) : undefined;
 if (client) await client.connect();
@@ -40,7 +40,10 @@ describe('local PostgreSQL integration', () => {
     process.env.CONTACT_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64');
     process.env.CONTACT_LOOKUP_KEY ??= Buffer.alloc(32, 9).toString('base64');
     const pool = new Pool({ connectionString: url, max: 4 });
-    const delivery = { deliver: vi.fn(async () => undefined) };
+    expect(await authenticateWithPassword(pool, { realm: 'admin', email: 'admin@example.test', password: 'a sufficiently long password phrase' })).toBeNull();
+    expect(await authenticateWithPassword(pool, { realm: 'system', email: 'system@example.test', password: 'a sufficiently long password phrase' })).toBeNull();
+    let deliveredToken = '';
+    const delivery: ChallengeDelivery = { deliver: vi.fn(async (message) => { deliveredToken = message.token; }) };
     const email = `p03-${randomUUID()}@example.test`;
     try {
       const first = await registerPublicIdentity(pool, { realm: 'customer', email, password: 'a sufficiently long password phrase' }, delivery);
@@ -56,6 +59,30 @@ describe('local PostgreSQL integration', () => {
       expect(stored.rows[0]!.encrypted_value.toString()).not.toContain(email);
       expect(stored.rows[0]!.outbox_state).toBe('delivered');
       expect(stored.rows[0]!.encrypted_payload.toString()).not.toContain(email);
+      expect(await authenticateWithPassword(pool, { realm: 'customer', email, password: 'a sufficiently long password phrase' })).toBeNull();
+      expect(await consumeChallenge(pool, { token: deliveredToken, realm: 'customer', purpose: 'verify-contact' })).toBe(true);
+      expect(await consumeChallenge(pool, { token: deliveredToken, realm: 'customer', purpose: 'verify-contact' })).toBe(false);
+      let session = await authenticateWithPassword(pool, { realm: 'customer', email, password: 'a sufficiently long password phrase' });
+      expect(session).toMatchObject({ realm: 'customer', assurance: 'password' });
+      const persistedSession = await pool.query('select id from aos_identity.session where token_digest=$1 and audience=$2', [challengeTokenDigest(session!.token), 'customer']);
+      expect(persistedSession.rowCount).toBe(1);
+      expect((await resolveSession(pool, { token: session!.token, realm: 'customer' }))?.principalId).toBe(session!.principalId);
+      expect(await resolveSession(pool, { token: session!.token, realm: 'member' })).toBeNull();
+      const rotated = await rotateSession(pool, { token: session!.token, realm: 'customer' });
+      expect(rotated).toMatchObject({ principalId: session!.principalId, realm: 'customer' });
+      expect(await resolveSession(pool, { token: session!.token, realm: 'customer' })).toBeNull();
+      session = rotated;
+      expect(await authenticateWithPassword(pool, { realm: 'customer', email, password: 'incorrect but sufficiently long password' })).toBeNull();
+      await pool.query("update aos_identity.session set idle_expires_at=clock_timestamp()-interval '1 second' where token_digest=$1", [challengeTokenDigest(session!.token)]);
+      expect(await resolveSession(pool, { token: session!.token, realm: 'customer' })).toBeNull();
+      await pool.query("update aos_identity.session set idle_expires_at=LEAST(clock_timestamp()+interval '20 minutes',absolute_expires_at) where token_digest=$1", [challengeTokenDigest(session!.token)]);
+      expect((await resolveSession(pool, { token: session!.token, realm: 'customer' }))?.principalId).toBe(session!.principalId);
+      await pool.query('update aos_identity.principal set security_epoch=security_epoch+1 where id=$1', [session!.principalId]);
+      expect(await resolveSession(pool, { token: session!.token, realm: 'customer' })).toBeNull();
+      expect(await revokeSession(pool, { token: session!.token, realm: 'customer' })).toBe(true);
+      expect(await revokeSession(pool, { token: session!.token, realm: 'customer' })).toBe(false);
+      const revoked = await pool.query<{ revoked_at: Date | null }>('select revoked_at from aos_identity.session where token_digest=$1', [challengeTokenDigest(session!.token)]);
+      expect(revoked.rows[0]!.revoked_at).not.toBeNull();
     } finally { await pool.end(); }
   });
   it.skipIf(!client)('consumes a matching verification challenge only once under concurrent requests', async () => {
